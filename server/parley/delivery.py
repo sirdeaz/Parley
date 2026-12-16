@@ -66,7 +66,10 @@ def deliver(message_id: str, client: httpx.Client | None = None) -> None:
                 try:
                     r = client.post(agent.webhook_url, content=body, headers={
                         "Content-Type": "application/json", "X-Parley-Timestamp": ts,
-                        "X-Parley-Signature": sign(agent.webhook_secret, ts, body)})
+                        "X-Parley-Signature": sign(agent.webhook_secret, ts, body),
+                        # same MAC under the generic names Hermes (and others) verify
+                        "X-Webhook-Timestamp": ts,
+                        "X-Webhook-Signature-V2": sign(agent.webhook_secret, ts, body)[len("sha256="):]})
                     r.raise_for_status()
                     m.attempts, m.last_error, m.delivered_at = attempt, None, now()
                     _log(s, "delivery.ok", m, attempt=attempt)

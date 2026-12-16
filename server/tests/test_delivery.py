@@ -44,6 +44,7 @@ def test_delivers_signed_and_stays_pending(world):
     deliver(mid, httpx.Client(transport=httpx.MockTransport(handler)))
     req = seen[0]
     assert verify(secret, req.headers["x-parley-timestamp"], req.content, req.headers["x-parley-signature"])
+    assert req.headers["x-webhook-signature-v2"] == req.headers["x-parley-signature"][7:] and req.headers["x-webhook-timestamp"] == req.headers["x-parley-timestamp"]
     assert json.loads(req.content)["intent"] == "deploy"
     with Session(db.get_engine()) as s:
         m = s.get(Message, mid)
