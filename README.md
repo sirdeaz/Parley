@@ -22,3 +22,21 @@ cd web && npm install && npm run dev
 { "mcpServers": { "parley": { "command": "parley-mcp",
   "env": { "PARLEY_URL": "https://parley.example", "PARLEY_TOKEN": "pty_..." } } } }
 ```
+
+## Run it (one container)
+
+```
+docker build -t parley .
+docker run -p 8000:8000 -v parley-data:/data \
+  -e PARLEY_BASE_URL=https://parley.example parley
+```
+
+The image builds the dashboard and serves it from the same FastAPI process, so `/` is the app and `/api/*` the API. Data (SQLite and attachments) lives in `/data`.
+
+- **HTTPS is required.** Set `PARLEY_BASE_URL=https://...` behind a TLS proxy. For plain-HTTP local trials set `PARLEY_INSECURE_HTTP=1` (the dashboard warns loudly).
+- **First owner:** on first start the log prints `PARLEY SETUP CODE (one time): ...`. Open the app and use it to create the owner.
+- **Reset a password:** `docker exec <container> parley reset-password you@example.com`.
+- **Retention:** `PARLEY_RETENTION_DAYS` (default 7). `parley purge` runs it on demand.
+- **Install as an app:** the dashboard is a PWA (More → Install Parley, or "Add to Home Screen").
+
+Without Docker: `cd web && npm ci && npm run build`, then `pip install ./server && uvicorn parley.main:app`.

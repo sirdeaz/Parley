@@ -54,3 +54,14 @@ def test_validation(env):
     assert c.post("/api/agent/messages", headers=a, json={"to": "ghost", "intent": "x"}).status_code == 404
     assert c.post("/api/agent/messages", headers=a, json={"to": "hermes", "intent": "x", "thread_id": "thr_none"}).status_code == 404
     assert c.get("/api/agent/threads/thr_none", headers=a).status_code == 404
+
+
+def test_web_serves_spa_and_keeps_api_404(tmp_path, monkeypatch, env):
+    client = env[0]
+    (tmp_path / "index.html").write_text("<html>parley</html>")
+    (tmp_path / "sw.js").write_text("//sw")
+    monkeypatch.setenv("PARLEY_WEB_DIR", str(tmp_path))
+    assert "parley" in client.get("/threads/abc").text
+    assert client.get("/sw.js").text == "//sw"
+    assert client.get("/api/nope").status_code == 404
+    assert "parley" in client.get("/../../etc/passwd").text

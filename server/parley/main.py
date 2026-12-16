@@ -1,7 +1,10 @@
 import asyncio
+import os
+from pathlib import Path
 from contextlib import asynccontextmanager, suppress
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
 from sqlmodel import Session
 
 from . import auth, retention
@@ -39,3 +42,20 @@ app.include_router(ui_threads_router)
 @app.get("/api/health")
 def health():
     return {"ok": True}
+
+
+def _web_dir() -> Path | None:
+    d = Path(os.environ.get("PARLEY_WEB_DIR", Path(__file__).resolve().parents[2] / "web" / "dist"))
+    return d if (d / "index.html").is_file() else None
+
+
+@app.get("/{path:path}", include_in_schema=False)
+def web(path: str):
+    """Serve the built dashboard; unknown paths fall back to index.html (SPA)."""
+    root = _web_dir()
+    if path.startswith("api/") or root is None:
+        raise HTTPException(404)
+    f = (root / path).resolve()
+    if path and f.is_file() and root.resolve() in f.parents:
+        return FileResponse(f)
+    return FileResponse(root / "index.html")
