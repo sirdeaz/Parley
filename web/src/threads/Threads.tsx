@@ -33,7 +33,7 @@ export function Threads({ selected, onSelect, onOpenApprovals }:
     <div className={`flex min-w-0 flex-col ${selected ? "hidden lg:flex" : ""}`}>
       <div className="pl-appbar"><div className="grow"><h1 className="m-0 text-display">Threads</h1></div></div>
       <div className="flex flex-col gap-3 px-4 pb-4">
-        <div className="pl-pills overflow-x-auto pb-0.5" role="group" aria-label="Status">
+        <div className="pl-pills" role="group" aria-label="Status">
           {FILTERS.map((f) => (
             <button key={f.id} type="button" className="pl-pill" aria-pressed={status === f.id} onClick={() => setStatus(f.id)}>
               {f.label}{count(f.id) > 0 && <span className={`pl-count ${f.tone ? `pl-count-${f.tone}` : ""}`}>{count(f.id)}</span>}
@@ -41,7 +41,7 @@ export function Threads({ selected, onSelect, onOpenApprovals }:
           ))}
         </div>
         {agents.length > 0 && (
-          <div className="pl-pills overflow-x-auto pb-0.5" role="group" aria-label="Agent">
+          <div className="pl-pills" role="group" aria-label="Agent">
             {agents.map((a) => (
               <button key={a} type="button" className="pl-pill" style={{ paddingLeft: 6 }} aria-pressed={agent === a} onClick={() => setAgent(agent === a ? null : a)}>
                 <Avatar name={a} small />{a}
