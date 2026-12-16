@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { api, ApiError, type AuthState, type Me } from "./api";
 import { NewPassword, ResetInfo, Setup, SignIn } from "./auth/AuthScreens";
-import { Alert, Button, Logo } from "./ui";
+import { Shell } from "./Shell";
+import { Alert, Logo } from "./ui";
 
 type View = "signin" | "setup" | "reset";
 
@@ -57,19 +58,11 @@ export function App() {
   };
 
   if (me) {
-    // The app shell (tabs, approvals, threads) arrives in the next PRs.
-    return (
-      <AuthShell insecure={state.insecure_http}>
-        <h1 className="m-0 text-display">Signed in</h1>
-        <p className="m-0 text-sm text-muted-foreground">{me.email}{me.is_owner ? " · owner" : ""}</p>
-        <Button variant="outline" onClick={async () => {
-          await api("/auth/logout", { method: "POST" });
-          setMe(null);
-          setView("signin");
-          setNotice("You signed out of this device. Other devices stay signed in.");
-        }}>Sign out</Button>
-      </AuthShell>
-    );
+    return <Shell me={me} insecure={state.insecure_http} onSignedOut={() => {
+      setMe(null);
+      setView("signin");
+      setNotice("You signed out of this device. Other devices stay signed in.");
+    }} />;
   }
 
   return (

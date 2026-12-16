@@ -1,11 +1,12 @@
 // Parley design system primitives (shadcn-style, restyled with the Parley tokens).
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode } from "react";
 
-type Variant = "primary" | "outline" | "ghost";
+type Variant = "primary" | "outline" | "ghost" | "reject";
 const variants: Record<Variant, string> = {
   primary: "bg-primary text-primary-foreground",
   outline: "border-input text-foreground hover:bg-muted",
   ghost: "text-foreground hover:bg-muted",
+  reject: "border-input text-destructive hover:bg-muted",
 };
 
 export function Button({ variant = "primary", small, className = "", ...p }:

@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "./tokens.css";
+@import "./components.css";
 
 @layer base {
   html { font-family: var(--font-sans); }
@@ -7,3 +8,5 @@
   :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
   @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 }
+
+@keyframes pl-drain { from { width: 100%; } to { width: 0; } }

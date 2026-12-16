@@ -85,7 +85,7 @@
   color-scheme: light;
 }
 
-@theme inline {
+@theme static inline {
   --color-*: initial;
   --color-background: var(--background);
   --color-card: var(--card);

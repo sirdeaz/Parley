@@ -88,3 +88,17 @@ def test_dashboard_routes_need_a_session(env):
     assert agent.get("/api/ui/approvals", headers=a).status_code == 401  # agent token is not a login
     m = send(agent, a)
     assert agent.post(f"/api/ui/approvals/{m['id']}/approve", headers=H).status_code == 401
+
+
+def test_risk_and_decided_list(env):
+    ui, agent, a, b = env
+    from parley.approval import risk
+    assert [risk(x) for x in ("deploy.production", "service.restart", "investigate", "db_drop")] == ["high", "medium", "low", "high"]
+    m1 = send(agent, a, intent="deploy.production")
+    m2 = send(agent, a, intent="investigate")
+    assert [x["risk"] for x in ui.get("/api/ui/approvals").json()] == ["high", "low"]
+    ui.post(f"/api/ui/approvals/{m1['id']}/approve", headers=H)
+    ui.post(f"/api/ui/approvals/{m2['id']}/reject", headers=H, json={})
+    done = ui.get("/api/ui/approvals/decided").json()
+    assert [(d["type"], d["verdict"], d["decided_by"]) for d in done] == [
+        ("investigate", "rejected", "me@x.io"), ("deploy.production", "approved", "me@x.io")]

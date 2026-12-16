@@ -30,3 +30,10 @@ export async function api<T = unknown>(path: string, init: { method?: string; bo
 
 export type Me = { id: string; email: string; is_owner: boolean };
 export type AuthState = { setup_required: boolean; insecure_http: boolean };
+
+export type Risk = "high" | "medium" | "low";
+export type Approval = {
+  id: string; thread_id: string; from: string; to: string; type: string; risk: Risk;
+  payload: Record<string, unknown>; rule: string | null; requested_at: string;
+};
+export type Decided = Approval & { verdict: "approved" | "rejected"; decided_by: string; decided_at: string };

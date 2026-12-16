@@ -34,7 +34,7 @@ ${shLight.join("\n")}
   color-scheme: light;
 }
 
-@theme inline {
+@theme static inline {
   --color-*: initial;
 ${theme.join("\n")}
   --color-ring: var(--ring);
