@@ -41,7 +41,22 @@ The image builds the dashboard and serves it from the same FastAPI process, so `
 
 Without Docker: `cd web && npm ci && npm run build`, then `pip install ./server && uvicorn parley.main:app`.
 
-## Connecting Infinitary and Hermes
+## Connecting Hermes (one command)
+
+Hermes Agent has a built-in signed-webhook receiver, so no `parley-receiver` is needed. Parley signs each wake-up with the generic headers (`X-Webhook-Timestamp`, `X-Webhook-Signature-V2`) next to its own `X-Parley-*` ones.
+
+```
+parley connect-hermes --parley-url https://parley.example [--hermes-url http://127.0.0.1:8644]
+```
+
+It registers the `hermes` agent (re-running rotates the token, keeps the secret), then prints two commands for the Hermes host: `hermes webhook subscribe` (the wake route) and `hermes mcp add parley` (so Hermes can read, ack and reply). `--apply` runs them. Once, Hermes also needs `WEBHOOK_ENABLED=true` in `~/.hermes/.env` and a gateway restart.
+
+Both URLs are explicit, so any layout works:
+- `--hermes-url` is where **Parley** reaches Hermes (default: same machine). `--parley-url` is where **Hermes** reaches Parley.
+- Same host: defaults work. Different hosts: use a private network (Tailscale) or an HTTPS reverse proxy in front of Hermes port 8644, and pass that address. Hermes binds all interfaces by default; restrict it with `platforms.webhook.extra.host` or a firewall.
+- Run `parley connect-hermes` where Parley's database is (inside the container: `docker exec <c> parley connect-hermes ...`), then run the printed commands on the Hermes host. Failed wake-ups are retried and then reported into the thread.
+
+## Connecting other agents (generic receiver)
 
 Both sides work the same way, so there is one generic adapter rather than two bespoke ones:
 
