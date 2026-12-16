@@ -51,3 +51,6 @@ export type ThreadMsg = {
   attachments: Att[]; created_at: string; delivered_at: string | null;
 };
 export type ThreadDetail = ThreadRow & { items: ThreadMsg[] };
+
+export type AgentMode = "strict" | "ask_types" | "auto";
+export type Agent = { name: string; webhook_url: string | null; revoked: boolean; approval_mode: AgentMode; approval_rules: Record<string, "ask" | "auto"> };
