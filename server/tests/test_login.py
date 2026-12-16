@@ -72,8 +72,10 @@ def test_lockout(env):
     c, code = env
     setup_owner(c, code)
     c.post("/api/ui/auth/logout", headers=H)
-    for _ in range(5):
-        assert c.post("/api/ui/auth/login", headers=H, json={"email": "fred@example.com", "password": "nope-nope-nope"}).status_code == 401
+    bad = {"email": "fred@example.com", "password": "nope-nope-nope"}
+    for _ in range(4):
+        assert c.post("/api/ui/auth/login", headers=H, json=bad).status_code == 401
+    assert c.post("/api/ui/auth/login", headers=H, json=bad).status_code == 429  # the fifth miss locks
     r = c.post("/api/ui/auth/login", headers=H, json={"email": "fred@example.com", "password": PW})
     assert r.status_code == 429 and int(r.headers["retry-after"]) > 0
 
