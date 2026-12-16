@@ -1,0 +1,123 @@
+# Parley: Spec (v0.2)
+
+## 1. Goal
+
+A portable broker that connects independent agent setups. Start with two, stay easy to extend:
+
+1. **Infinitary** (coding harness; replaces First Mate + Herdr)
+2. **Hermes** (sysadmin agent: deploys, playtests)
+
+Frederik is the first user. Others (for example setups built on Grok or Dots) should be able to connect later through small adapters.
+
+Non-goals for v1: running agents itself, role-based routing, heavy auth (OAuth, mTLS, external identity providers), chat-app approvals, native mobile app.
+
+## 2. Concepts
+
+- **Agent**: a registered participant with a unique name (for example `infinitary`, `hermes`), an auth token, and a webhook endpoint.
+- **Message**: an event from one agent to one named agent. Carries a free-form `intent` and payload. The broker never interprets intent; the sender states it (open an issue, investigate, deploy, and so on).
+- **Thread**: a group of related messages. Each message has `thread_id` and `parent_id`, so threads can branch (one playtest spawning two investigations). A thread has a status: `open`, `waiting_approval`, `in_progress`, `done`, `failed`.
+- **Attachment**: file stored by the broker (logs, replays, screenshots), referenced from messages.
+- **Event log**: append-only. Everything (messages, approvals, deliveries, failures) is an event. History and the dashboard are views over it.
+
+## 3. Behavior
+
+### 3.1 Sending and delivery
+- Sender calls the API (or MCP tool) with recipient name, intent, payload, optional thread and parent IDs, optional attachments.
+- Addressing is **by name** in v1. Roles may come later.
+- Delivery is by **webhook**: the broker POSTs to the recipient's endpoint. Nothing stays connected between agents; quiet weeks cost nothing.
+- A message stays `pending` until the recipient **acknowledges**.
+- On failure the broker retries, **two retries** in v1 (configurable). After that the message is marked `failed`, shown as failed in the dashboard, and **a failure message is posted into the same thread to the sender**, so the caller learns about it.
+
+### 3.2 Approval mode (broker level)
+- The broker has its own approval mode, modeled on coding-agent permission modes: strict first, loosened as trust grows, up to auto.
+- Setting: a baseline mode per agent, with overrides per request type (for example investigations on auto, deploys always ask).
+- A held message is `waiting_approval` and is not delivered, and the recipient is not woken, until a human approves in the dashboard. Rejecting posts a rejection into the thread.
+- Two layers of control: the broker gates **whether and when** a request arrives; each agent's own settings govern **how it acts** afterward. The broker cannot control the latter.
+
+### 3.3 Waking agents
+- The broker is the only thing that needs a reachable address. Agents only make outbound calls to the broker.
+- Each side runs a tiny receiver for webhooks that wakes its agent (start a run, message Hermes, and so on).
+- An agent on a laptop or home machine needs a reachable address for its receiver; a private network such as Tailscale is the suggested way, without public exposure.
+- MCP is pull-only, so it is used for the agent-facing tools (send, read threads, ack), not for waking.
+
+### 3.4 Storage and retention
+- The broker stores records and attachments itself: files on disk next to the SQLite database, database rows pointing to them.
+- **One** retention policy covers everything (threads, messages, files). Configurable, **default 7 days**. GDPR-minded: keep only what is needed, delete early.
+
+### 3.5 Auth
+- Each agent has its own secret token, created and revocable in the dashboard, sent with every call.
+- Outgoing webhooks are signed: HMAC signature header plus timestamp to prevent replay (same pattern as GitHub and Stripe). Receivers verify.
+- Heavier schemes can replace this later without changing the model.
+
+### 3.6 Dashboard login (humans)
+Self-contained: no external identity provider. Agents and humans use separate paths: agent tokens only work on the agent API, a login session only works on dashboard routes (`/api/ui/...`).
+
+**v1 (minimal, easy to roll out)**
+- Email and password. Passwords hashed with argon2id (`argon2-cffi`). Minimum length 12, no complexity rules.
+- Server-side sessions in SQLite. The cookie holds a random opaque token (only its hash is stored): `HttpOnly`, `Secure`, `SameSite=Lax`.
+- Session lifetime: a 12 hour sliding window (each use extends it) with an absolute cap of about 30 days, both configurable. After the cap the user signs in again.
+- Logout ends only the session on that device. Changing the password ends all of that user's other sessions (the current one stays).
+- CSRF protection: SameSite plus a required custom header on state-changing dashboard calls. The dashboard is served by the same container, so no CORS. Agent tokens stay separate and never work on dashboard routes.
+- **First user:** on first start with an empty database the broker logs a one-time setup code. The first-run screen takes that code plus email and password and creates the owner. After that, that screen is gone.
+- **More users:** only the owner adds them, in Settings > Users (email plus a one-time link or temporary password). No public sign-up in v1.
+- **Password reset by server command line:** the deployer runs `parley reset-password <email>`, which prints a one-time link and ends that user's sessions. No SMTP server is needed in v1.
+- **Failed logins** are rate limited per account and per IP. After about 5 misses there is a short lockout (for example 5 minutes, growing on repeats). Login answers are the same whether the email exists.
+- **HTTPS:** enforced in production (the session cookie is `Secure`). Over plain HTTP the broker refuses to start unless `PARLEY_INSECURE_HTTP=1` is set, and then it logs a loud warning on every start and shows a warning banner in the dashboard.
+- Approvals record which user approved or rejected.
+- All signed-in users are equal in v1 (any user can approve), except that only the owner manages users.
+
+**Later (hardening, no model change)**
+- Deployer-configured SMTP (`PARLEY_SMTP_*` environment variables): email verification, forgot-password by email, invite by email, "password changed" notices.
+- Sign-up policy setting (`invite`, `closed`, `open`).
+- Second factor (TOTP or passkeys), roles (for example approver vs viewer), a session list with per-device revoke, change email.
+
+Data: `user`, `session`, and later `email_token`; short-lived `auth_event` rows follow the one retention policy (3.4). Design detail: [Parley dashboard login design](https://claude.ai/artifact/1hVr7Jtk75w4iYkk7tYPHr).
+
+## 4. Technical stack
+
+| Layer | Choice |
+| --- | --- |
+| Language | Python |
+| API | FastAPI |
+| DB | SQLite via SQLModel (default; keeps it portable) |
+| Agent interface | HTTP API first, then MCP server wrapper using the official MCP Python SDK |
+| Webhooks | httpx |
+| Dashboard | React + Vite + Tailwind, talking to the FastAPI API; responsive, installable PWA; Capacitor wrapper possible later |
+| Packaging | One container; runs on a workstation or any VPS |
+
+HTMX was rejected for the dashboard: earlier responsiveness and full-page-reload problems.
+
+## 5. Dashboard (v1 scope)
+
+Responsive on desktop and phone (phone layout is the harder one, design it first):
+- Sign in, first-run setup, and Settings > Account (change password) and Users (owner only)
+- Thread list and thread view (messages, branches, status, attachments)
+- Approval queue (approve or reject, see what is being asked)
+- Agents (register, create or revoke tokens, set webhook URL, baseline mode and per-type overrides)
+- Delivery status and failures
+- Settings (retention, retry count)
+
+See [DESIGN_BRIEF.md](DESIGN_BRIEF.md).
+
+## 6. Build plan
+
+1. Design the dashboard in Claude Design (before any development).
+2. Core: event log, agents, agent auth, send, ack, threads (HTTP API).
+   2b. Dashboard login (3.6, v1 part): users, sessions, setup code, CLI reset.
+3. Webhook delivery with signing, retries, failure messages.
+4. Approval mode and queue.
+5. Attachments and retention job.
+6. MCP wrapper.
+7. Dashboard implementation from the approved design.
+8. Adapters/receivers for Infinitary and Hermes.
+
+Start with just two message kinds in practice: *task requested* and *result posted*; everything else layers on as intent.
+
+## 7. Open questions
+
+- Exact adapter shape for Infinitary and Hermes (how a wake-up starts a run).
+- Per-type override vocabulary for approval rules.
+- Whether to add role-based addressing after v1.
+- Reachability for a laptop-hosted receiver (Tailscale assumed).
+- Login hardening order: email flows first, or a second factor first?
+- Should approving be restricted to some users once roles exist?
