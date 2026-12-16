@@ -1,0 +1,47 @@
+// Parley parts: AgentAvatar, Route, StatusChip, RiskTag (ported markup from the design system).
+import { Icon } from "./icons";
+import type { Risk } from "./api";
+
+const HUES = ["teal", "violet", "ochre", "rose"] as const;
+
+/** Stable identity hue per agent name (avatar ink and ground only). */
+export function hueFor(name: string): (typeof HUES)[number] {
+  let h = 0;
+  for (const c of name) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return HUES[h % HUES.length];
+}
+
+export function Avatar({ name, small }: { name: string; small?: boolean }) {
+  return <span className={`pl-av ${small ? "pl-av-sm" : ""} pl-av-${hueFor(name)}`} title={name}>{name.slice(0, 2)}</span>;
+}
+
+export function Route({ from, to }: { from: string; to: string }) {
+  return (
+    <span className="pl-route">
+      <Avatar name={from} small />{from}
+      <Icon name="arrow" />
+      <Avatar name={to} small />{to}
+    </span>
+  );
+}
+
+const RISK_LABEL: Record<Risk, string> = { high: "High risk", medium: "Medium risk", low: "Low risk" };
+const RISK_ICON = { high: "alert", medium: "zap", low: "shield" } as const;
+
+export function RiskTag({ risk }: { risk: Risk }) {
+  return <span className={`pl-risk pl-risk-${risk}`}><Icon name={RISK_ICON[risk]} />{RISK_LABEL[risk]}</span>;
+}
+
+export function Chip({ tone, children, small }: { tone: "open" | "waiting" | "progress" | "done" | "failed"; children: string; small?: boolean }) {
+  return <span className={`pl-chip ${small ? "pl-chip-sm" : ""} pl-chip-${tone}`}><span className="pl-dot" />{children}</span>;
+}
+
+export function ago(iso: string, now = Date.now()): string {
+  // The API sends UTC without a zone marker in some fields; treat bare timestamps as UTC.
+  const t = Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(iso) ? iso : iso + "Z");
+  const s = Math.max(0, Math.round((now - t) / 1000));
+  if (s < 45) return "just now";
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  return `${Math.round(s / 86400)} d ago`;
+}

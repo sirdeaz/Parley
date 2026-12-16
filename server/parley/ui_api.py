@@ -8,7 +8,9 @@ from . import approval, auth, settings
 from .auth_models import AuthEvent, OneTimeToken, SetupCode, User, UserSession, utcnow
 from .db import get_session
 from .delivery import deliver
-from .models import Agent, Message, Thread
+from datetime import timedelta
+
+from .models import Agent, Message, Thread, now
 
 router = APIRouter(prefix="/api/ui", tags=["dashboard"])
 write = [Depends(auth.csrf)]
@@ -156,7 +158,7 @@ def add_user(body: NewUserIn, _: User = Depends(auth.owner_only), s: Session = D
 
 def approval_out(m: Message) -> dict:
     return {"id": m.id, "thread_id": m.thread_id, "from": m.sender, "to": m.recipient,
-            "type": m.intent, "payload": m.payload, "rule": m.approval_rule,
+            "type": m.intent, "risk": approval.risk(m.intent), "payload": m.payload, "rule": m.approval_rule,
             "requested_at": m.created_at.isoformat()}
 
 
@@ -164,6 +166,16 @@ def approval_out(m: Message) -> dict:
 def approvals(_: User = Depends(auth.current_user), s: Session = Depends(get_session)):
     rows = s.exec(select(Message).where(Message.state == "waiting_approval").order_by(Message.created_at)).all()
     return [approval_out(m) for m in rows]
+
+
+@router.get("/approvals/decided")
+def decided(hours: int = 24, _: User = Depends(auth.current_user), s: Session = Depends(get_session)):
+    """Approvals and rejections from the last `hours`, newest first."""
+    since = now() - timedelta(hours=min(max(hours, 1), 24 * 30))
+    rows = s.exec(select(Message).where(Message.approval.in_(["approved", "rejected"]), Message.decided_at >= since)
+                  .order_by(Message.decided_at.desc())).all()
+    return [{**approval_out(m), "verdict": m.approval, "decided_by": m.decided_by,
+             "decided_at": m.decided_at.isoformat()} for m in rows]
 
 
 def _waiting(s: Session, message_id: str) -> Message:

@@ -1,0 +1,116 @@
+/* Ported from the Parley design system (components/bundle.css): the Parley parts used by the dashboard.
+   Every value is a token from tokens.css. Keep in sync with the design system; do not restyle here. */
+@layer components {
+.pl-mono { font-family: var(--font-mono); font-size: 13px; line-height: 20px; }
+.pl-muted { color: var(--muted-foreground); }
+.pl-over { font-size: 11px; line-height: 16px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted-foreground); }
+.pl-cap { font-size: 12px; line-height: 16px; font-weight: 500; color: var(--muted-foreground); }
+.pl-h { font-size: 16px; line-height: 24px; font-weight: 600; margin: 0; }
+.pl-title { font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -.01em; margin: 0; }
+.pl-display { font-size: 28px; line-height: 34px; font-weight: 600; letter-spacing: -.02em; margin: 0; }
+.pl-label { font-size: 12px; font-weight: 500; color: var(--muted-foreground); margin-bottom: var(--space-2); }
+
+.pl-ico { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.pl-ico.lg { width: 20px; height: 20px; }
+.pl-ico.xl { width: 22px; height: 22px; }
+/* ---------- Status chip ---------- */
+.pl-chip { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px 0 8px; border-radius: var(--radius-full);
+  font-size: 12px; line-height: 16px; font-weight: 600; white-space: nowrap; }
+.pl-chip .pl-dot { width: 7px; height: 7px; border-radius: var(--radius-full); background: currentColor; flex: none; }
+.pl-chip .pl-ico { width: 13px; height: 13px; stroke-width: 2.2; }
+.pl-chip-open { color: var(--status-open); background: var(--status-open-soft); }
+.pl-chip-waiting { color: var(--status-waiting); background: var(--status-waiting-soft); }
+.pl-chip-progress { color: var(--status-progress); background: var(--status-progress-soft); }
+.pl-chip-done { color: var(--status-done); background: var(--status-done-soft); }
+.pl-chip-failed { color: var(--status-failed); background: var(--status-failed-soft); }
+.pl-chip-progress .pl-dot { box-shadow: 0 0 0 3px var(--accent-glow); animation: pl-pulse 1.6s ease-out infinite; }
+.pl-chip-sm { height: 20px; padding: 0 8px 0 6px; font-size: 11px; }
+.pl-chip-dotonly { padding: 0; width: 20px; justify-content: center; }
+@keyframes pl-pulse { 0%,100% { box-shadow: 0 0 0 2px var(--accent-glow); } 50% { box-shadow: 0 0 0 5px transparent; } }
+@media (prefers-reduced-motion: reduce) { .pl-chip-progress .pl-dot { animation: none; } .pl-btn { transition: none; } }
+
+/* risk tag: word + icon, never colour alone */
+.pl-risk { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; line-height: 16px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.pl-risk-high { color: var(--risk-high); } .pl-risk-medium { color: var(--risk-medium); } .pl-risk-low { color: var(--risk-low); }
+.pl-risk .pl-ico { width: 13px; height: 13px; stroke-width: 2.2; }
+
+/* count pill (mono, Infinitary-style) */
+.pl-count { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: var(--radius-full);
+  font-family: var(--font-mono); font-size: 11px; font-weight: 600; background: var(--muted); color: var(--foreground); }
+.pl-count-waiting { background: var(--status-waiting); color: var(--background); }
+.pl-count-failed { background: var(--status-failed); color: var(--background); }
+
+/* ---------- Agent avatar + route ---------- */
+.pl-av { width: 28px; height: 28px; border-radius: var(--radius-full); display: inline-flex; align-items: center; justify-content: center; flex: none;
+  font-family: var(--font-mono); font-size: 12px; font-weight: 600; text-transform: uppercase; }
+.pl-av-sm { width: 20px; height: 20px; font-size: 10px; }
+.pl-av-lg { width: 40px; height: 40px; font-size: 15px; }
+.pl-av-teal { color: var(--agent-teal); background: var(--agent-teal-soft); }
+.pl-av-violet { color: var(--agent-violet); background: var(--agent-violet-soft); }
+.pl-av-ochre { color: var(--agent-ochre); background: var(--agent-ochre-soft); }
+.pl-av-rose { color: var(--agent-rose); background: var(--agent-rose-soft); }
+.pl-av-human { color: var(--background); background: var(--human); }
+.pl-route { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; line-height: 16px; font-weight: 600; min-width: 0; }
+.pl-route .pl-arrow { color: var(--muted-foreground); width: 14px; height: 14px; }
+.pl-route .pl-name { white-space: nowrap; }
+
+/* ---------- Card ---------- */
+.pl-card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); }
+.pl-card-live { box-shadow: var(--shadow-glow); border-color: transparent; }
+
+/* ---------- Approval card A: Ticket ---------- */
+.pl-ap { overflow: hidden; }
+.pl-ap-band { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: 10px var(--space-4); border-bottom: 1px solid var(--border); }
+.pl-ap-band.high { background: var(--status-failed-soft); } .pl-ap-band.medium { background: var(--status-waiting-soft); }
+.pl-ap-body { padding: var(--space-4); display: flex; flex-direction: column; gap: var(--space-3); }
+.pl-ap-type { font-family: var(--font-mono); font-size: 12px; color: var(--muted-foreground); }
+.pl-ap-intent { font-size: 16px; line-height: 22px; font-weight: 600; margin: 0; }
+.pl-payload { background: var(--code-bg); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: var(--space-2) var(--space-3);
+  font-family: var(--font-mono); font-size: 12px; line-height: 18px; color: var(--foreground); overflow: hidden; }
+.pl-payload .k { color: var(--muted-foreground); }
+.pl-ap-actions { display: grid; grid-template-columns: auto 1fr 1fr; gap: var(--space-2); padding: 0 var(--space-4) var(--space-4); }
+
+/* approval resolved / undo */
+.pl-toast { display: flex; align-items: center; gap: var(--space-3); background: var(--foreground); color: var(--background); border-radius: var(--radius-md); padding: 0 var(--space-2) 0 var(--space-4); min-height: 48px; font-size: 13px; font-weight: 500; box-shadow: var(--shadow-lg); }
+.pl-toast .pl-btn { color: var(--background); min-height: 36px; }
+.pl-toast .bar { height: 2px; background: var(--primary); border-radius: 2px; }
+
+.pl-sys { display: flex; gap: var(--space-3); align-items: flex-start; padding: var(--space-3); border-radius: var(--radius-md); font-size: 13px; line-height: 18px; margin: var(--space-2) 0; }
+.pl-sys-failed { background: var(--status-failed-soft); color: var(--foreground); border: 1px solid var(--status-failed-soft); }
+.pl-sys-failed > .pl-ico { color: var(--status-failed); margin-top: 1px; }
+.pl-sys-info { color: var(--muted-foreground); justify-content: center; padding: var(--space-1); }
+.pl-sys-approval { background: var(--status-waiting-soft); }
+.pl-sys-approval > .pl-ico { color: var(--status-waiting); }
+.pl-sys .why { font-family: var(--font-mono); font-size: 12px; color: var(--muted-foreground); display: block; margin-top: 2px; }
+.pl-sys .acts { display: flex; gap: var(--space-2); margin-top: var(--space-2); }
+.pl-list { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; }
+.pl-li { display: flex; gap: var(--space-3); align-items: center; padding: var(--space-3) var(--space-4); min-height: 64px; border-bottom: 1px solid var(--border); color: inherit; text-decoration: none; }
+.pl-li:last-child { border-bottom: 0; }
+.pl-li .main { flex: 1; min-width: 0; }
+.pl-li .t { font-size: 15px; font-weight: 600; line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pl-li .s { font-size: 13px; line-height: 18px; color: var(--muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pl-li .side { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex: none; }
+.pl-li.sel { background: var(--primary-soft); }
+.pl-li.attn { box-shadow: inset 3px 0 0 var(--status-waiting); }
+.pl-li.attn-failed { box-shadow: inset 3px 0 0 var(--status-failed); }
+.pl-pills { display: flex; gap: var(--space-2); overflow: hidden; }
+.pl-pill { font: inherit; font-size: 13px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 var(--space-3); border-radius: var(--radius-full);
+  border: 1px solid var(--border); background: var(--card); color: var(--foreground); white-space: nowrap; cursor: pointer; flex: none; }
+.pl-pill[aria-pressed="true"] { background: var(--foreground); color: var(--background); border-color: var(--foreground); }
+.pl-pill .pl-count { height: 18px; min-width: 18px; font-size: 10px; }
+.pl-appbar { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-4); min-height: 52px; flex: none; }
+.pl-appbar .grow { flex: 1; min-width: 0; }
+.pl-scroll { flex: 1; overflow: hidden; padding: 0 var(--space-4) var(--space-4); display: flex; flex-direction: column; gap: var(--space-3); }
+.pl-scroll > * { flex: none; }
+.pl-tabbar { flex: none; height: calc(var(--tabbar-height) + 18px); padding-bottom: 18px; display: grid; grid-template-columns: repeat(4, 1fr); border-top: 1px solid var(--border); background: var(--card); }
+.pl-tab { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; font-size: 11px; font-weight: 600; color: var(--muted-foreground); position: relative; }
+.pl-tab.on { color: var(--primary); }
+.pl-tab .pl-count { position: absolute; top: 6px; left: 50%; margin-left: 6px; height: 16px; min-width: 16px; font-size: 10px; padding: 0 4px; }
+.pl-side { border-right: 1px solid var(--border); padding: var(--space-4) var(--space-3); display: flex; flex-direction: column; gap: 2px; background: var(--card); }
+.pl-brand { display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-2) var(--space-4); font-weight: 700; font-size: 17px; letter-spacing: -.01em; }
+.pl-nav { display: flex; align-items: center; gap: var(--space-3); height: 40px; padding: 0 var(--space-3); border-radius: var(--radius-md); font-size: 14px; font-weight: 500; color: var(--muted-foreground); }
+.pl-nav.on { background: var(--primary-soft); color: var(--foreground); }
+.pl-nav.on .pl-ico { color: var(--primary); }
+.pl-nav .pl-count { margin-left: auto; }
+
+}

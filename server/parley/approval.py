@@ -1,5 +1,6 @@
 """Approval mode: the broker gates whether and when a request arrives (spec 3.2)."""
 import json
+import re
 from datetime import datetime, timezone
 
 from sqlmodel import Session
@@ -9,6 +10,17 @@ from .models import Agent, Event, Message, Thread, now
 MODES = ("strict", "ask_types", "auto")
 RULES = ("ask", "auto")
 SYSTEM = "parley"
+
+
+HIGH_WORDS = {"deploy", "delete", "drop", "destroy", "prod", "production", "rm", "revoke", "wipe"}
+MEDIUM_WORDS = {"restart", "config", "write", "update", "migrate", "rollback", "install", "reboot"}
+
+
+def risk(request_type: str) -> str:
+    """Heuristic label for the dashboard (high/medium/low) from the request type's words.
+    The broker never interprets intent beyond this display hint."""
+    words = set(re.split(r"[._\-\s/]+", request_type.lower()))
+    return "high" if words & HIGH_WORDS else "medium" if words & MEDIUM_WORDS else "low"
 
 
 def decide(recipient: Agent, request_type: str) -> tuple[bool, str]:
