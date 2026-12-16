@@ -1,12 +1,13 @@
 import json
 from typing import Any, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel
 from sqlmodel import Session, select
 
 from .agents import current_agent
 from .db import get_session
+from .delivery import deliver
 from .models import Agent, Event, Message, Thread, now
 
 router = APIRouter(prefix="/api/agent", tags=["agent"])
@@ -28,11 +29,12 @@ def log(session: Session, kind: str, actor: str, thread_id=None, message_id=None
 def msg_out(m: Message) -> dict:
     return {"id": m.id, "thread_id": m.thread_id, "parent_id": m.parent_id, "from": m.sender,
             "to": m.recipient, "intent": m.intent, "payload": m.payload, "state": m.state,
+            "attempts": m.attempts, "last_error": m.last_error,
             "created_at": m.created_at.isoformat()}
 
 
 @router.post("/messages", status_code=201)
-def send(body: SendIn, agent: Agent = Depends(current_agent), s: Session = Depends(get_session)):
+def send(body: SendIn, background: BackgroundTasks, agent: Agent = Depends(current_agent), s: Session = Depends(get_session)):
     if not s.exec(select(Agent).where(Agent.name == body.to, Agent.revoked == False)).first():  # noqa: E712
         raise HTTPException(404, f"Unknown recipient '{body.to}'")
     parent = s.get(Message, body.parent_id) if body.parent_id else None
@@ -57,6 +59,7 @@ def send(body: SendIn, agent: Agent = Depends(current_agent), s: Session = Depen
     log(s, "message.sent", agent.name, thread.id, m.id, to=body.to, intent=body.intent)
     s.commit()
     s.refresh(m)
+    background.add_task(deliver, m.id)
     return msg_out(m)
 
 

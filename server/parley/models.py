@@ -22,6 +22,7 @@ class Agent(SQLModel, table=True):
     name: str = Field(unique=True, index=True)
     token_hash: str = Field(index=True)
     webhook_url: Optional[str] = None
+    webhook_secret: str = Field(default_factory=lambda: "whsec_" + uuid.uuid4().hex + uuid.uuid4().hex)
     revoked: bool = False
     created_at: datetime = Field(default_factory=now)
 
@@ -41,7 +42,10 @@ class Message(SQLModel, table=True):
     recipient: str = Field(index=True)
     intent: str
     payload_json: str = "{}"
-    state: str = "pending"  # pending | acknowledged
+    state: str = "pending"  # pending | acknowledged | failed (delivery gave up)
+    attempts: int = 0
+    last_error: Optional[str] = None
+    delivered_at: Optional[datetime] = None
     created_at: datetime = Field(default_factory=now)
     acked_at: Optional[datetime] = None
 

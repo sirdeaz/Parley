@@ -21,7 +21,7 @@ def main(argv=None):
     if a.cmd == "create-agent":
         with Session(get_engine()) as s:
             agent, token = create_agent(s, a.name, a.webhook_url)
-        print(f"agent: {agent.name}\ntoken: {token}")
+        print(f"agent: {agent.name}\ntoken: {token}\nwebhook secret: {agent.webhook_secret}")
     elif a.cmd == "reset-password":
         with Session(get_engine()) as s:
             user = s.exec(select(User).where(User.email == auth.normalize(a.email))).first()
