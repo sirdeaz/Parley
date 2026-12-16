@@ -1,0 +1,64 @@
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ThreadDetail, ThreadMsg } from "../api";
+import { ThreadView } from "./ThreadView";
+
+const msg = (id: string, parent: string | null, from: string, to: string, intent: string, extra: Partial<ThreadMsg> = {}): ThreadMsg => ({
+  id, thread_id: "thr_1", parent_id: parent, from, to, intent, payload: { summary: `${intent} text` }, state: "pending",
+  attempts: 0, last_error: null, approval: "auto", approval_rule: null, decided_by: null, attachments: [],
+  created_at: "2026-12-16T10:00:00Z", delivered_at: null, ...extra,
+});
+
+function thread(items: ThreadMsg[]): ThreadDetail {
+  return { id: "thr_1", status: "in_progress", subject: "Ship it", intent: "x", from: "forge", to: "bosun", messages: items.length,
+    agents: [], waiting: false, failed: false, updated_at: "", created_at: "", items };
+}
+
+function mockThread(t: ThreadDetail) {
+  const f = vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify(t), { status: 200 }));
+  vi.stubGlobal("fetch", f);
+  return f;
+}
+afterEach(() => vi.unstubAllGlobals());
+
+describe("ThreadView", () => {
+  it("keeps a single reply in line and splits several replies into branches", async () => {
+    mockThread(thread([
+      msg("m1", null, "forge", "bosun", "task"),
+      msg("m2", "m1", "bosun", "forge", "result"),
+      msg("m3", "m2", "forge", "purser", "notes"),
+      msg("m4", "m2", "forge", "bosun", "deploy"),
+    ]));
+    render(<ThreadView id="thr_1" onOpenApprovals={() => {}} />);
+    expect(await screen.findByText("task text")).toBeInTheDocument();
+    expect(screen.getByText("result text")).toBeInTheDocument();
+    expect(screen.getByText("Split into 2 branches")).toBeInTheDocument();
+    expect(screen.getByText("purser · notes")).toBeInTheDocument();
+    expect(screen.getByText("bosun · deploy")).toBeInTheDocument();
+    // a branch can be collapsed
+    const head = screen.getByRole("button", { name: /purser · notes/ });
+    await userEvent.click(head);
+    expect(head).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("shows a failed delivery with the reason and a retry that calls the API", async () => {
+    const f = mockThread(thread([
+      msg("m1", null, "forge", "bosun", "task", { state: "failed" }),
+      msg("m2", "m1", "parley", "forge", "delivery.failed", { payload: { message_id: "m1", to: "bosun", attempts: 3, error: "ConnectError: refused" } }),
+    ]));
+    render(<ThreadView id="thr_1" onOpenApprovals={() => {}} />);
+    expect(await screen.findByText("Not delivered to bosun")).toBeInTheDocument();
+    expect(screen.getByText(/3 attempts · ConnectError: refused/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Retry now" }));
+    const post = f.mock.calls.find((c) => c[1]?.method === "POST");
+    expect(post?.[0]).toBe("/api/ui/messages/m1/retry");
+  });
+
+  it("explains who decided an approval and by which rule", async () => {
+    mockThread(thread([msg("m1", null, "forge", "bosun", "deploy.production", { approval: "approved", decided_by: "me@x.io", approval_rule: "baseline strict" })]));
+    render(<ThreadView id="thr_1" onOpenApprovals={() => {}} />);
+    expect(await screen.findByText("Approved by me@x.io")).toBeInTheDocument();
+    expect(screen.getByText("rule: baseline strict")).toBeInTheDocument();
+  });
+});

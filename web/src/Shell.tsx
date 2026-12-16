@@ -1,6 +1,7 @@
 import { useCallback, useState, type ReactNode } from "react";
 import { api, type Me } from "./api";
 import { Approvals } from "./approvals/Approvals";
+import { Threads } from "./threads/Threads";
 import { Icon, type IconName } from "./icons";
 import { Logo, Button } from "./ui";
 
@@ -37,6 +38,7 @@ function More({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
 export function Shell({ me, insecure, onSignedOut }: { me: Me; insecure: boolean; onSignedOut: () => void }) {
   const [tab, setTab] = useState<Tab>("approvals");
   const [waiting, setWaiting] = useState(0);
+  const [thread, setThread] = useState<string | null>(null);
   const onCount = useCallback((n: number) => setWaiting(n), []);
 
   async function signOut() {
@@ -45,8 +47,8 @@ export function Shell({ me, insecure, onSignedOut }: { me: Me; insecure: boolean
   }
 
   const screen: ReactNode =
-    tab === "approvals" ? <Approvals onCount={onCount} /> :
-    tab === "threads" ? <Soon title="Threads" /> :
+    tab === "approvals" ? <Approvals onCount={onCount} onOpenThread={(id) => { setThread(id); setTab("threads"); }} /> :
+    tab === "threads" ? <Threads selected={thread} onSelect={setThread} onOpenApprovals={() => setTab("approvals")} /> :
     tab === "agents" ? <Soon title="Agents" /> :
     <More me={me} onSignOut={signOut} />;
 
@@ -74,7 +76,7 @@ export function Shell({ me, insecure, onSignedOut }: { me: Me; insecure: boolean
             <b>Not secure.</b> This server is on plain HTTP, so your sign-in cookie can be read on the network. Use it only for testing.
           </div>
         )}
-        <main className="mx-auto w-full max-w-3xl flex-1 pb-[calc(var(--tabbar-height)+env(safe-area-inset-bottom)+16px)] lg:pb-8 lg:pt-4">{screen}</main>
+        <main className={`w-full flex-1 ${tab === "threads" ? "" : "mx-auto max-w-3xl"} pb-[calc(var(--tabbar-height)+env(safe-area-inset-bottom)+16px)] lg:pb-8 lg:pt-4`}>{screen}</main>
       </div>
 
       {/* Phone tab bar (< 1024px) */}
