@@ -1,6 +1,7 @@
 import { useCallback, useState, type ReactNode } from "react";
 import { api, type Me } from "./api";
 import { Approvals } from "./approvals/Approvals";
+import { Agents } from "./agents/Agents";
 import { Threads } from "./threads/Threads";
 import { Icon, type IconName } from "./icons";
 import { Logo, Button } from "./ui";
@@ -49,7 +50,7 @@ export function Shell({ me, insecure, onSignedOut }: { me: Me; insecure: boolean
   const screen: ReactNode =
     tab === "approvals" ? <Approvals onCount={onCount} onOpenThread={(id) => { setThread(id); setTab("threads"); }} /> :
     tab === "threads" ? <Threads selected={thread} onSelect={setThread} onOpenApprovals={() => setTab("approvals")} /> :
-    tab === "agents" ? <Soon title="Agents" /> :
+    tab === "agents" ? <Agents me={me} /> :
     <More me={me} onSignOut={signOut} />;
 
   const badge = (id: Tab) => (id === "approvals" && waiting > 0 ? <span className="pl-count pl-count-waiting">{waiting}</span> : null);

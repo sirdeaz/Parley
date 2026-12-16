@@ -102,3 +102,15 @@ def test_risk_and_decided_list(env):
     done = ui.get("/api/ui/approvals/decided").json()
     assert [(d["type"], d["verdict"], d["decided_by"]) for d in done] == [
         ("investigate", "rejected", "me@x.io"), ("deploy.production", "approved", "me@x.io")]
+
+
+def test_glob_overrides_prefer_the_most_specific(env):
+    ui, agent, a, b = env
+    ui.put("/api/ui/agents/hermes/approval", headers=H, json={
+        "approval_mode": "auto", "approval_rules": {"deploy.*": "ask", "deploy.staging": "auto", "investigate.*": "auto"}})
+    prod = send(agent, a, intent="deploy.production")
+    assert (prod["state"], prod["approval_rule"]) == ("waiting_approval", "override deploy.*: ask")
+    stage = send(agent, a, intent="deploy.staging")
+    assert (stage["state"], stage["approval_rule"]) == ("pending", "override deploy.staging: auto")
+    assert send(agent, a, intent="investigate.slow")["approval_rule"] == "override investigate.*: auto"
+    assert send(agent, a, intent="restart")["approval_rule"] == "baseline auto"

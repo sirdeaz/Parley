@@ -1,4 +1,5 @@
 """Approval mode: the broker gates whether and when a request arrives (spec 3.2)."""
+import fnmatch
 import json
 import re
 from datetime import datetime, timezone
@@ -25,9 +26,12 @@ def risk(request_type: str) -> str:
 
 def decide(recipient: Agent, request_type: str) -> tuple[bool, str]:
     """Returns (needs_human, rule) where rule is the sentence shown next to the decision."""
-    override = recipient.approval_rules.get(request_type)
-    if override in RULES:
-        return override == "ask", f"override {request_type}: {override}"
+    rules = recipient.approval_rules
+    # An exact type wins, then the most specific glob (`deploy.*`); the longest pattern is the most specific.
+    pattern = request_type if request_type in rules else next(
+        (p for p in sorted(rules, key=len, reverse=True) if "*" in p and fnmatch.fnmatchcase(request_type, p)), None)
+    if pattern and rules[pattern] in RULES:
+        return rules[pattern] == "ask", f"override {pattern}: {rules[pattern]}"
     if recipient.approval_mode == "strict":
         return True, "baseline strict"
     return False, f"baseline {recipient.approval_mode}"

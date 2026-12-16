@@ -3,9 +3,9 @@ import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode } from "react
 
 type Variant = "primary" | "outline" | "ghost" | "reject";
 const variants: Record<Variant, string> = {
-  primary: "bg-primary text-primary-foreground",
+  primary: "border-transparent bg-primary text-primary-foreground",
   outline: "border-input text-foreground hover:bg-muted",
-  ghost: "text-foreground hover:bg-muted",
+  ghost: "border-transparent text-foreground hover:bg-muted",
   reject: "border-input text-destructive hover:bg-muted",
 };
 
@@ -14,7 +14,7 @@ export function Button({ variant = "primary", small, className = "", ...p }:
   return (
     <button
       {...p}
-      className={`inline-flex items-center justify-center gap-2 rounded-md border border-transparent font-semibold
+      className={`inline-flex items-center justify-center gap-2 rounded-md border font-semibold
         transition-[background-color,transform] duration-160 ease-out active:scale-[.98] disabled:pointer-events-none disabled:opacity-50
         ${small ? "min-h-8 px-3 text-xs" : "min-h-11 px-4 text-label"} ${variants[variant]} ${className}`}
     />
