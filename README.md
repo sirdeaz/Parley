@@ -40,3 +40,17 @@ The image builds the dashboard and serves it from the same FastAPI process, so `
 - **Install as an app:** the dashboard is a PWA (More → Install Parley, or "Add to Home Screen").
 
 Without Docker: `cd web && npm ci && npm run build`, then `pip install ./server && uvicorn parley.main:app`.
+
+## Connecting Infinitary and Hermes
+
+Both sides work the same way, so there is one generic adapter rather than two bespoke ones:
+
+1. In the dashboard (Agents), create an agent for each setup, set its webhook URL and copy its `pty_` token (shown once) and `whsec_` secret.
+2. Give the agent the MCP wrapper (`parley-mcp`, above) so it can read its inbox and reply.
+3. Run the receiver next to the agent. It checks the signature (rejecting anything older than 5 minutes) and starts your wake command with the message JSON on stdin:
+
+```
+PARLEY_WEBHOOK_SECRET=whsec_... PARLEY_WAKE_COMMAND="<command that starts a run>" parley-receiver
+```
+
+The command also sees `PARLEY_MESSAGE_ID`, `PARLEY_THREAD_ID`, `PARLEY_FROM` and `PARLEY_INTENT`. What that command is for Infinitary or Hermes is the spec's open question ("how a wake-up starts a run"); it is a single setting, so it can be filled in once that is decided without touching Parley.
