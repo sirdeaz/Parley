@@ -1,4 +1,4 @@
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { api, type Me } from "./api";
 import { Approvals } from "./approvals/Approvals";
 import { Agents } from "./agents/Agents";
@@ -28,6 +28,27 @@ const SIDE: { id: Tab; label: string; icon: IconName }[] = [
 ];
 const MORE: Tab[] = ["more", "delivery", "settings", "account", "users"];
 
+type InstallEvent = Event & { prompt: () => Promise<unknown> };
+
+function InstallCard() {
+  const [ev, setEv] = useState<InstallEvent | null>(null);
+  useEffect(() => {
+    const h = (e: Event) => { e.preventDefault(); setEv(e as InstallEvent); };
+    window.addEventListener("beforeinstallprompt", h);
+    return () => window.removeEventListener("beforeinstallprompt", h);
+  }, []);
+  if (!ev) return null;
+  return (
+    <div className="pl-list">
+      <a href="#install" className="pl-li" onClick={(e) => { e.preventDefault(); void ev.prompt().then(() => setEv(null)); }}>
+        <Icon name="plus" size="lg" />
+        <div className="main"><div className="t">Install Parley</div><div className="s">Add it to your home screen</div></div>
+        <Icon name="right" />
+      </a>
+    </div>
+  );
+}
+
 function More({ me, go, onSignOut }: { me: Me; go: (t: Tab) => void; onSignOut: () => void }) {
   const items: { id: Tab; icon: IconName; title: string; sub: string }[] = [
     { id: "delivery", icon: "send", title: "Delivery", sub: "Failures, retries and what is queued" },
@@ -39,6 +60,7 @@ function More({ me, go, onSignOut }: { me: Me; go: (t: Tab) => void; onSignOut: 
     <div className="flex flex-col">
       <div className="pl-appbar"><div className="grow"><h1 className="m-0 text-display">More</h1></div></div>
       <div className="flex flex-col gap-3 px-4">
+        <InstallCard />
         <div className="pl-list">
           {items.map((i) => (
             <a key={i.id} href={`#${i.id}`} className="pl-li" onClick={(e) => { e.preventDefault(); go(i.id); }}>
