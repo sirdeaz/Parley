@@ -17,11 +17,16 @@ def main(argv=None):
     c.add_argument("--webhook-url")
     r = sub.add_parser("reset-password", help="Print a one-time reset link token and end the user's sessions")
     r.add_argument("email")
+    sub.add_parser("purge", help="Run the retention job now")
     a = p.parse_args(argv)
     if a.cmd == "create-agent":
         with Session(get_engine()) as s:
             agent, token = create_agent(s, a.name, a.webhook_url)
         print(f"agent: {agent.name}\ntoken: {token}\nwebhook secret: {agent.webhook_secret}")
+    elif a.cmd == "purge":
+        from . import retention
+        with Session(get_engine()) as s:
+            print(retention.purge(s))
     elif a.cmd == "reset-password":
         with Session(get_engine()) as s:
             user = s.exec(select(User).where(User.email == auth.normalize(a.email))).first()
