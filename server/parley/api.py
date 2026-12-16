@@ -148,3 +148,23 @@ def download(attachment_id: str, agent: Agent = Depends(current_agent), s: Sessi
     if not allowed or not storage.attachment_path(att.id).exists():
         raise HTTPException(404, "Unknown attachment")
     return FileResponse(storage.attachment_path(att.id), media_type=att.content_type, filename=att.filename)
+
+
+class StatusIn(BaseModel):
+    status: str
+
+
+@router.post("/threads/{thread_id}/status")
+def set_status(thread_id: str, body: StatusIn, agent: Agent = Depends(current_agent),
+               s: Session = Depends(get_session)):
+    """A participant can mark a thread done, or reopen it. The broker sets the other statuses itself."""
+    if body.status not in ("done", "open"):
+        raise HTTPException(422, "status must be 'done' or 'open'")
+    t = s.get(Thread, thread_id)
+    msgs = s.exec(select(Message).where(Message.thread_id == thread_id)).all() if t else []
+    if not t or not any(agent.name in (m.sender, m.recipient) for m in msgs):
+        raise HTTPException(404, "Unknown thread")
+    t.status, t.updated_at = body.status, now()
+    log(s, "thread.status", agent.name, thread_id, status=body.status)
+    s.commit()
+    return {"id": t.id, "status": t.status}

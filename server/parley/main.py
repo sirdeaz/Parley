@@ -8,6 +8,7 @@ from . import auth, retention
 from .api import router
 from .db import get_engine
 from .ui_api import router as ui_router
+from .ui_threads import router as ui_threads_router
 
 
 async def purge_forever(every_seconds: int = 3600):
@@ -32,6 +33,7 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title="Parley", lifespan=lifespan)
 app.include_router(router)
 app.include_router(ui_router)
+app.include_router(ui_threads_router)
 
 
 @app.get("/api/health")

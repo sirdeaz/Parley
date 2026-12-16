@@ -40,7 +40,7 @@ def call(server, name, **args):
 def test_lists_agent_tools_only(tools):
     a, _, _ = tools
     names = {t.name for t in asyncio.run(a.list_tools())}
-    assert names == {"send_message", "read_inbox", "ack_message", "read_thread", "upload_attachment", "download_attachment"}
+    assert names == {"send_message", "read_inbox", "ack_message", "read_thread", "set_thread_status", "upload_attachment", "download_attachment"}
 
 
 def test_roundtrip_through_mcp(tools):
@@ -52,6 +52,7 @@ def test_roundtrip_through_mcp(tools):
     assert call(h, "read_inbox") == []
     thread = call(a, "read_thread", thread_id=sent["thread_id"])
     assert [m["intent"] for m in thread["messages"]] == ["investigate"]
+    assert call(a, "set_thread_status", thread_id=sent["thread_id"], status="done")["status"] == "done"
     f = tmp / "run.log"
     f.write_text("hello")
     att = call(a, "upload_attachment", path=str(f))

@@ -1,0 +1,173 @@
+"""Dashboard API: threads, attachments, delivery failures, agent management."""
+import json
+import re
+
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi.responses import FileResponse
+from pydantic import BaseModel
+from sqlmodel import Session, select
+
+from . import auth, storage
+from .agents import create_agent, hash_token
+from .api import msg_out
+from .auth_models import User
+from .db import get_session
+from .delivery import deliver
+from .models import Agent, Attachment, Event, Message, Thread, now
+
+router = APIRouter(prefix="/api/ui", tags=["dashboard"])
+write = [Depends(auth.csrf)]
+
+
+# ---- threads -----------------------------------------------------------------
+
+def subject(first: Message) -> str:
+    s = first.payload.get("summary") or first.payload.get("title")
+    return s if isinstance(s, str) and s else first.intent
+
+
+def thread_row(t: Thread, msgs: list[Message]) -> dict:
+    first = msgs[0]
+    return {"id": t.id, "status": t.status, "subject": subject(first), "intent": first.intent,
+            "from": first.sender, "to": first.recipient, "messages": len(msgs),
+            "agents": sorted({m.sender for m in msgs} | {m.recipient for m in msgs}),
+            "waiting": any(m.state == "waiting_approval" for m in msgs),
+            "failed": any(m.state == "failed" for m in msgs),
+            "updated_at": t.updated_at.isoformat(), "created_at": t.created_at.isoformat()}
+
+
+@router.get("/threads")
+def threads(status: str | None = None, agent: str | None = None, _: User = Depends(auth.current_user),
+            s: Session = Depends(get_session)):
+    q = select(Thread).order_by(Thread.updated_at.desc())
+    if status:
+        q = q.where(Thread.status == status)
+    rows = []
+    for t in s.exec(q).all():
+        msgs = s.exec(select(Message).where(Message.thread_id == t.id).order_by(Message.created_at)).all()
+        if not msgs or (agent and agent not in {m.sender for m in msgs} | {m.recipient for m in msgs}):
+            continue
+        rows.append(thread_row(t, msgs))
+    return rows
+
+
+@router.get("/threads/{thread_id}")
+def thread(thread_id: str, _: User = Depends(auth.current_user), s: Session = Depends(get_session)):
+    t = s.get(Thread, thread_id)
+    if not t:
+        raise HTTPException(404, "Unknown thread")
+    msgs = s.exec(select(Message).where(Message.thread_id == t.id).order_by(Message.created_at)).all()
+    return {**thread_row(t, msgs), "items": [
+        {**msg_out(m, s), "decided_by": m.decided_by, "delivered_at": m.delivered_at.isoformat() if m.delivered_at else None}
+        for m in msgs]}
+
+
+@router.get("/attachments/{attachment_id}")
+def attachment(attachment_id: str, _: User = Depends(auth.current_user), s: Session = Depends(get_session)):
+    att = s.get(Attachment, attachment_id)
+    if not att or not storage.attachment_path(att.id).exists():
+        raise HTTPException(404, "Unknown or expired attachment")
+    return FileResponse(storage.attachment_path(att.id), media_type=att.content_type, filename=att.filename)
+
+
+# ---- delivery ----------------------------------------------------------------
+
+@router.get("/deliveries")
+def deliveries(_: User = Depends(auth.current_user), s: Session = Depends(get_session)):
+    """Messages that failed delivery, or needed retries, newest first."""
+    rows = s.exec(select(Message).where((Message.state == "failed") | (Message.last_error.is_not(None)))
+                  .order_by(Message.created_at.desc()).limit(100)).all()
+    return [{"id": m.id, "thread_id": m.thread_id, "from": m.sender, "to": m.recipient, "type": m.intent,
+             "state": m.state, "attempts": m.attempts, "last_error": m.last_error,
+             "created_at": m.created_at.isoformat()} for m in rows]
+
+
+@router.post("/messages/{message_id}/retry", dependencies=write)
+def retry(message_id: str, background: BackgroundTasks, _: User = Depends(auth.current_user),
+          s: Session = Depends(get_session)):
+    m = s.get(Message, message_id)
+    if not m or m.state != "failed":
+        raise HTTPException(404, "Nothing to retry")
+    m.state, m.attempts, m.last_error = "pending", 0, None
+    t = s.get(Thread, m.thread_id)
+    t.status, t.updated_at = "in_progress", now()
+    s.add(Event(kind="delivery.retry", actor="dashboard", thread_id=m.thread_id, message_id=m.id, data_json="{}"))
+    s.commit()
+    background.add_task(deliver, m.id)
+    return {"id": m.id, "state": m.state}
+
+
+# ---- agents ------------------------------------------------------------------
+
+NAME = re.compile(r"^[a-z][a-z0-9_-]{1,31}$")
+
+
+def agent_view(a: Agent) -> dict:
+    return {"name": a.name, "webhook_url": a.webhook_url, "revoked": a.revoked,
+            "approval_mode": a.approval_mode, "approval_rules": a.approval_rules}
+
+
+def clean_url(url: str | None) -> str | None:
+    url = (url or "").strip() or None
+    if url and not re.match(r"^https?://[^\s]+$", url):
+        raise HTTPException(422, "Webhook URL must start with http:// or https://")
+    return url
+
+
+class NewAgentIn(BaseModel):
+    name: str
+    webhook_url: str | None = None
+
+
+@router.post("/agents", status_code=201, dependencies=write)
+def new_agent(body: NewAgentIn, _: User = Depends(auth.owner_only), s: Session = Depends(get_session)):
+    if not NAME.match(body.name):
+        raise HTTPException(422, "Name: 2 to 32 characters, lowercase letters, digits, - or _, starting with a letter")
+    if s.exec(select(Agent).where(Agent.name == body.name)).first():
+        raise HTTPException(422, "An agent with that name already exists")
+    agent, token = create_agent(s, body.name, clean_url(body.webhook_url))
+    return {**agent_view(agent), "token": token, "webhook_secret": agent.webhook_secret}  # token shown once
+
+
+def _agent(s: Session, name: str) -> Agent:
+    a = s.exec(select(Agent).where(Agent.name == name)).first()
+    if not a:
+        raise HTTPException(404, "Unknown agent")
+    return a
+
+
+class WebhookIn(BaseModel):
+    webhook_url: str | None = None
+
+
+@router.put("/agents/{name}/webhook", dependencies=write)
+def set_webhook(name: str, body: WebhookIn, _: User = Depends(auth.owner_only), s: Session = Depends(get_session)):
+    a = _agent(s, name)
+    a.webhook_url = clean_url(body.webhook_url)
+    s.commit()
+    return agent_view(a)
+
+
+@router.post("/agents/{name}/token", dependencies=write)
+def rotate_token(name: str, _: User = Depends(auth.owner_only), s: Session = Depends(get_session)):
+    """Replace the agent's token (the old one stops working). The new one is shown once."""
+    import secrets
+    a = _agent(s, name)
+    token = "pty_" + secrets.token_urlsafe(32)
+    a.token_hash, a.revoked = hash_token(token), False
+    s.commit()
+    return {**agent_view(a), "token": token}
+
+
+@router.post("/agents/{name}/revoke", dependencies=write)
+def revoke(name: str, _: User = Depends(auth.owner_only), s: Session = Depends(get_session)):
+    a = _agent(s, name)
+    a.revoked = True
+    s.commit()
+    return agent_view(a)
+
+
+@router.get("/agents/{name}/secret")
+def webhook_secret(name: str, _: User = Depends(auth.owner_only), s: Session = Depends(get_session)):
+    """The signing secret the receiver needs to verify webhooks."""
+    return {"webhook_secret": _agent(s, name).webhook_secret}
