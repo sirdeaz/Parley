@@ -1,0 +1,91 @@
+"""Webhook delivery: signed POST, retries, failure message back into the thread."""
+import hashlib
+import hmac
+import json
+import os
+import time
+
+import httpx
+from sqlmodel import Session
+
+from .db import get_engine
+from .models import Agent, Event, Message, Thread, now
+from sqlmodel import select
+
+SYSTEM_SENDER = "parley"
+
+
+def retries() -> int:
+    return int(os.environ.get("PARLEY_WEBHOOK_RETRIES", "2"))
+
+
+def backoff(attempt: int) -> float:
+    return float(os.environ.get("PARLEY_WEBHOOK_BACKOFF", "2")) * 2 ** (attempt - 1)
+
+
+def sign(secret: str, timestamp: str, body: bytes) -> str:
+    mac = hmac.new(secret.encode(), timestamp.encode() + b"." + body, hashlib.sha256)
+    return "sha256=" + mac.hexdigest()
+
+
+def verify(secret: str, timestamp: str, body: bytes, signature: str, tolerance: int = 300) -> bool:
+    """For receivers: check the signature and reject old timestamps (replay)."""
+    if abs(time.time() - int(timestamp)) > tolerance:
+        return False
+    return hmac.compare_digest(sign(secret, timestamp, body), signature)
+
+
+def _payload(m: Message) -> dict:
+    return {"id": m.id, "thread_id": m.thread_id, "parent_id": m.parent_id, "from": m.sender,
+            "to": m.recipient, "intent": m.intent, "payload": m.payload}
+
+
+def _log(s: Session, kind: str, m: Message, **data) -> None:
+    s.add(Event(kind=kind, actor=SYSTEM_SENDER, thread_id=m.thread_id, message_id=m.id,
+                data_json=json.dumps(data)))
+
+
+def deliver(message_id: str, client: httpx.Client | None = None) -> None:
+    own = client is None
+    client = client or httpx.Client(timeout=10)
+    try:
+        with Session(get_engine()) as s:
+            m = s.get(Message, message_id)
+            agent = s.exec(select(Agent).where(Agent.name == m.recipient)).first()
+            if m.state != "pending":
+                return
+            if not agent or not agent.webhook_url:
+                return  # pull-only agent: it reads its inbox
+            body = json.dumps(_payload(m)).encode()
+            for attempt in range(1, retries() + 2):
+                ts = str(int(time.time()))
+                try:
+                    r = client.post(agent.webhook_url, content=body, headers={
+                        "Content-Type": "application/json", "X-Parley-Timestamp": ts,
+                        "X-Parley-Signature": sign(agent.webhook_secret, ts, body)})
+                    r.raise_for_status()
+                    m.attempts, m.last_error, m.delivered_at = attempt, None, now()
+                    _log(s, "delivery.ok", m, attempt=attempt)
+                    s.commit()
+                    return
+                except httpx.HTTPError as e:
+                    m.attempts, m.last_error = attempt, f"{type(e).__name__}: {e}"[:300]
+                    _log(s, "delivery.error", m, attempt=attempt, error=m.last_error)
+                    s.commit()
+                    if attempt <= retries():
+                        time.sleep(backoff(attempt))
+            m.state = "failed"
+            _log(s, "delivery.failed", m, attempts=m.attempts)
+            fail = Message(thread_id=m.thread_id, parent_id=m.id, sender=SYSTEM_SENDER, recipient=m.sender,
+                           intent="delivery.failed",
+                           payload_json=json.dumps({"message_id": m.id, "to": m.recipient,
+                                                    "attempts": m.attempts, "error": m.last_error}))
+            s.add(fail)
+            thread = s.get(Thread, m.thread_id)
+            thread.status, thread.updated_at = "failed", now()
+            s.flush()
+            _log(s, "message.sent", fail, to=m.sender, intent="delivery.failed")
+            s.commit()
+    finally:
+        if own:
+            client.close()
