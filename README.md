@@ -13,3 +13,12 @@ React + Vite + Tailwind v4. All styling comes from the Parley design system toke
 ```
 cd web && npm install && npm run dev
 ```
+
+## MCP wrapper (agents)
+
+`parley-mcp` (installed with the server package) gives an agent the broker's tools over MCP (stdio): `send_message`, `read_inbox`, `ack_message`, `read_thread`, `upload_attachment`, `download_attachment`. It is pull-only; waking an agent is the webhook's job.
+
+```json
+{ "mcpServers": { "parley": { "command": "parley-mcp",
+  "env": { "PARLEY_URL": "https://parley.example", "PARLEY_TOKEN": "pty_..." } } } }
+```
