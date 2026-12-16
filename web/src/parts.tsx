@@ -45,3 +45,19 @@ export function ago(iso: string, now = Date.now()): string {
   if (s < 86400) return `${Math.round(s / 3600)} h ago`;
   return `${Math.round(s / 86400)} d ago`;
 }
+
+const STATUS_TONE = { open: "open", waiting_approval: "waiting", in_progress: "progress", done: "done", failed: "failed" } as const;
+export const STATUS_LABEL = { open: "Open", waiting_approval: "Waiting approval", in_progress: "In progress", done: "Done", failed: "Failed" } as const;
+
+export function StatusChip({ status, small }: { status: keyof typeof STATUS_TONE; small?: boolean }) {
+  return <Chip tone={STATUS_TONE[status]} small={small}>{STATUS_LABEL[status]}</Chip>;
+}
+
+export function hhmm(iso: string): string {
+  const t = new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(iso) ? iso : iso + "Z");
+  return t.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+export function bytes(n: number): string {
+  return n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`;
+}

@@ -37,3 +37,17 @@ export type Approval = {
   payload: Record<string, unknown>; rule: string | null; requested_at: string;
 };
 export type Decided = Approval & { verdict: "approved" | "rejected"; decided_by: string; decided_at: string };
+
+export type ThreadStatus = "open" | "waiting_approval" | "in_progress" | "done" | "failed";
+export type ThreadRow = {
+  id: string; status: ThreadStatus; subject: string; intent: string; from: string; to: string;
+  messages: number; agents: string[]; waiting: boolean; failed: boolean; updated_at: string; created_at: string;
+};
+export type Att = { id: string; filename: string; content_type: string; size: number };
+export type ThreadMsg = {
+  id: string; thread_id: string; parent_id: string | null; from: string; to: string; intent: string;
+  payload: Record<string, unknown>; state: string; attempts: number; last_error: string | null;
+  approval: "auto" | "waiting" | "approved" | "rejected"; approval_rule: string | null; decided_by: string | null;
+  attachments: Att[]; created_at: string; delivered_at: string | null;
+};
+export type ThreadDetail = ThreadRow & { items: ThreadMsg[] };

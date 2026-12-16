@@ -25,7 +25,7 @@ const posts = () => calls.filter((c) => c.method === "POST");
 
 describe("Approvals", () => {
   it("shows risk, the held-by rule and hold-to-approve only for high risk", async () => {
-    render(<Approvals onCount={() => {}} />);
+    render(<Approvals onCount={() => {}} onOpenThread={() => {}} />);
     expect(await screen.findByText("Deploy to production")).toBeInTheDocument();
     expect(screen.getByText("High risk")).toBeInTheDocument();
     expect(screen.getByText("Low risk")).toBeInTheDocument();
@@ -36,7 +36,7 @@ describe("Approvals", () => {
 
   it("waits 5 seconds before sending, and Undo cancels", async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-    render(<Approvals onCount={() => {}} />);
+    render(<Approvals onCount={() => {}} onOpenThread={() => {}} />);
     await screen.findByText("investigate");
     await user.click(screen.getByRole("button", { name: "Approve" }));
     expect(screen.getByRole("status")).toHaveTextContent("Approving investigate");
@@ -50,7 +50,7 @@ describe("Approvals", () => {
 
   it("sends the decision with the CSRF header after the undo window", async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-    render(<Approvals onCount={() => {}} />);
+    render(<Approvals onCount={() => {}} onOpenThread={() => {}} />);
     await screen.findByText("investigate");
     await user.click(screen.getAllByRole("button", { name: "Reject" })[1]);
     await act(async () => { vi.advanceTimersByTime(5100); });

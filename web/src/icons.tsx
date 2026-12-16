@@ -10,12 +10,16 @@ const paths = {
   arrow: "M5 12h14M13 6l6 6-6 6",
   eye: "M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
   check: "M20 6 9 17l-5-5",
+  back: "m15 18-6-6 6-6",
+  chevron: "m6 9 6 6 6-6",
+  file: "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M16 13H8M16 17H8",
+  hand: "M18 11V6a2 2 0 0 0-4 0M14 10V4a2 2 0 0 0-4 0v2M10 10.5V6a2 2 0 0 0-4 0v8M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15",
 } as const;
 export type IconName = keyof typeof paths;
 
-export function Icon({ name, size = "" }: { name: IconName; size?: "" | "lg" | "xl" }) {
+export function Icon({ name, size = "", className = "" }: { name: IconName; size?: "" | "lg" | "xl"; className?: string }) {
   return (
-    <svg className={`pl-ico ${size}`} viewBox="0 0 24 24" aria-hidden="true">
+    <svg className={`pl-ico ${size} ${className}`} viewBox="0 0 24 24" aria-hidden="true">
       <path d={paths[name]} />
     </svg>
   );

@@ -54,7 +54,7 @@ function HoldButton({ onDone }: { onDone: () => void }) {
   );
 }
 
-function Card({ a, onApprove, onReject }: { a: Approval; onApprove: () => void; onReject: () => void }) {
+function Card({ a, onApprove, onReject, onOpen }: { a: Approval; onApprove: () => void; onReject: () => void; onOpen: () => void }) {
   const lines = payloadLines(a);
   return (
     <article className="pl-card pl-ap" aria-label={`${a.type} from ${a.from} to ${a.to}`}>
@@ -72,7 +72,7 @@ function Card({ a, onApprove, onReject }: { a: Approval; onApprove: () => void; 
         {a.rule && <div className="pl-cap">Held by rule: <span className="font-mono">{a.rule}</span></div>}
       </div>
       <div className="pl-ap-actions" style={a.risk === "high" ? { gridTemplateColumns: "auto 1fr 1.5fr" } : undefined}>
-        <Button variant="ghost" className="w-11 !px-0" aria-label="Details" disabled title="Details open in the thread view (coming next)"><Icon name="eye" size="lg" /></Button>
+        <Button variant="ghost" className="w-11 !px-0" aria-label="Details" onClick={onOpen}><Icon name="eye" size="lg" /></Button>
         <Button variant="reject" onClick={onReject}>Reject</Button>
         {a.risk === "high" ? <HoldButton onDone={onApprove} /> : <Button onClick={onApprove}>Approve</Button>}
       </div>
@@ -80,7 +80,7 @@ function Card({ a, onApprove, onReject }: { a: Approval; onApprove: () => void; 
   );
 }
 
-export function Approvals({ onCount }: { onCount: (n: number) => void }) {
+export function Approvals({ onCount, onOpenThread }: { onCount: (n: number) => void; onOpenThread: (id: string) => void }) {
   const [waiting, setWaiting] = useState<Approval[] | null>(null);
   const [decided, setDecided] = useState<Decided[]>([]);
   const [pending, setPending] = useState<Pending[]>([]);
@@ -137,7 +137,7 @@ export function Approvals({ onCount }: { onCount: (n: number) => void }) {
       <div className="flex flex-col gap-3 px-4 pb-4">
         {error && <div role="alert" className="rounded-md border border-status-failed bg-status-failed-soft px-3 py-2.5 text-body-sm">{error}</div>}
         {waiting && shown.length > 0 && <div className="pl-over">Waiting on you</div>}
-        {shown.map((a) => <Card key={a.id} a={a} onApprove={() => decide(a, "approve")} onReject={() => decide(a, "reject")} />)}
+        {shown.map((a) => <Card key={a.id} a={a} onApprove={() => decide(a, "approve")} onReject={() => decide(a, "reject")} onOpen={() => onOpenThread(a.thread_id)} />)}
         {waiting && shown.length === 0 && (
           <div className="pl-card flex flex-col items-center gap-2 px-5 py-8 text-center">
             <h2 className="pl-h">Nothing waiting</h2>

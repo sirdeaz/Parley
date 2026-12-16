@@ -1,0 +1,174 @@
+import { useEffect, useState } from "react";
+import { api, type ThreadDetail, type ThreadMsg } from "../api";
+import { Icon } from "../icons";
+import { Avatar, StatusChip, bytes, hhmm, hueFor } from "../parts";
+import { Button } from "../ui";
+
+const SYSTEM = "parley";
+
+function text(m: ThreadMsg): string {
+  for (const k of ["summary", "text", "message", "title"]) {
+    const v = m.payload[k];
+    if (typeof v === "string" && v) return v;
+  }
+  return m.intent;
+}
+
+function extra(m: ThreadMsg): [string, string][] {
+  return Object.entries(m.payload).filter(([k]) => !["summary", "text", "message", "title"].includes(k))
+    .map(([k, v]) => [k, typeof v === "string" ? v : JSON.stringify(v)]);
+}
+
+function Attachments({ items }: { items: ThreadMsg["attachments"] }) {
+  if (!items.length) return null;
+  return (
+    <div className="pl-atts">
+      {items.map((a) => (
+        <a key={a.id} className="pl-att" href={`/api/ui/attachments/${a.id}`} download={a.filename}>
+          <span className="th"><Icon name="file" /></span>
+          <span className="min-w-0"><div className="nm">{a.filename}</div><div className="mt">{a.content_type.split("/").pop()} · {bytes(a.size)}</div></span>
+        </a>
+      ))}
+    </div>
+  );
+}
+
+function SystemNote({ m, onRetry, onOpenApprovals }: { m: ThreadMsg; onRetry: (id: string) => void; onOpenApprovals: () => void }) {
+  const p = m.payload as Record<string, string | number | null>;
+  if (m.intent === "delivery.failed") {
+    return (
+      <div className="pl-sys pl-sys-failed" role="status">
+        <Icon name="alert" />
+        <div className="flex-1">
+          <b>Not delivered to {String(p.to)}</b>
+          <span className="why">{String(p.attempts)} attempt{Number(p.attempts) === 1 ? "" : "s"} · {String(p.error ?? "no error text")}</span>
+          <div className="acts"><Button small variant="outline" onClick={() => onRetry(String(p.message_id))}>Retry now</Button></div>
+        </div>
+      </div>
+    );
+  }
+  if (m.intent === "approval.rejected") {
+    return (
+      <div className="pl-sys pl-sys-approval">
+        <Icon name="hand" />
+        <div><b>Rejected by {String(p.rejected_by)} · {hhmm(m.created_at)}</b>
+          <span className="why">{String(p.intent)} to {String(p.to)}{p.reason ? ` · ${p.reason}` : ""}</span></div>
+      </div>
+    );
+  }
+  return <div className="pl-sys pl-sys-info pl-cap">{m.intent} · {hhmm(m.created_at)}</div>;
+}
+
+function Message({ m, onRetry, onOpenApprovals }: { m: ThreadMsg; onRetry: (id: string) => void; onOpenApprovals: () => void }) {
+  if (m.from === SYSTEM) return <SystemNote m={m} onRetry={onRetry} onOpenApprovals={onOpenApprovals} />;
+  const lines = extra(m);
+  return (
+    <>
+      <div className="pl-msg">
+        <Avatar name={m.from} />
+        <div>
+          <div className="pl-msg-head"><b>{m.from}</b><span className="to">→ {m.to}</span><span className="pl-cap">{hhmm(m.created_at)}</span></div>
+          <div className="pl-msg-body">{text(m)}</div>
+          {lines.length > 0 && <div className="pl-payload mt-2">{lines.map(([k, v]) => <div key={k}><span className="k">{k}: </span>{v}</div>)}</div>}
+          <div className="mt-2"><Attachments items={m.attachments} /></div>
+        </div>
+      </div>
+      {m.approval === "waiting" && (
+        <div className="pl-sys pl-sys-approval">
+          <Icon name="hand" />
+          <div className="flex-1"><b>Waiting for you · {m.intent}</b><span className="why">rule: {m.approval_rule}</span>
+            <div className="acts"><Button small onClick={onOpenApprovals}>Open in Approvals</Button></div></div>
+        </div>
+      )}
+      {(m.approval === "approved" || m.approval === "rejected") && m.decided_by && (
+        <div className="pl-sys pl-sys-approval"><div><b>{m.approval === "approved" ? "Approved" : "Rejected"} by {m.decided_by}</b><span className="why">rule: {m.approval_rule}</span></div></div>
+      )}
+    </>
+  );
+}
+
+function Branch({ head, all, ctx }: { head: ThreadMsg; all: ThreadMsg[]; ctx: Ctx }) {
+  const [open, setOpen] = useState(true);
+  const members = descendants(head, all);
+  const failed = members.some((x) => x.state === "failed");
+  const waiting = members.some((x) => x.approval === "waiting");
+  const lane = hueFor(head.to);
+  return (
+    <div className={`pl-branch lane-${lane}`} data-open={open}>
+      <button type="button" className="pl-branch-head" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <Icon name="chevron" className="chev" />
+        <Avatar name={head.to} small /><span className="min-w-0 truncate">{head.to} · {head.intent}</span>
+        <span className="sum whitespace-nowrap">{members.length} msg{members.length > 1 ? "s" : ""}
+          {failed ? <StatusChip status="failed" small /> : waiting ? <StatusChip status="waiting_approval" small /> : null}</span>
+      </button>
+      <div className="pl-branch-body"><Nodes list={[head]} all={all} ctx={ctx} /></div>
+    </div>
+  );
+}
+
+type Ctx = { onRetry: (id: string) => void; onOpenApprovals: () => void };
+
+function descendants(m: ThreadMsg, all: ThreadMsg[]): ThreadMsg[] {
+  const kids = all.filter((x) => x.parent_id === m.id);
+  return [m, ...kids.flatMap((k) => descendants(k, all))];
+}
+
+/** One message, then its replies: a single reply continues in line, several replies split into lanes. */
+function Nodes({ list, all, ctx }: { list: ThreadMsg[]; all: ThreadMsg[]; ctx: Ctx }) {
+  return (
+    <>
+      {list.map((m) => {
+        const kids = all.filter((x) => x.parent_id === m.id);
+        return (
+          <div key={m.id}>
+            <Message m={m} onRetry={ctx.onRetry} onOpenApprovals={ctx.onOpenApprovals} />
+            {kids.length === 1 && <Nodes list={kids} all={all} ctx={ctx} />}
+            {kids.length > 1 && (
+              <>
+                <div className="pl-fork"><Icon name="branch" />Split into {kids.length} branches</div>
+                {kids.map((k) => <Branch key={k.id} head={k} all={all} ctx={ctx} />)}
+              </>
+            )}
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+export function ThreadView({ id, onBack, onOpenApprovals }: { id: string; onBack?: () => void; onOpenApprovals: () => void }) {
+  const [t, setT] = useState<ThreadDetail | null>(null);
+  const [missing, setMissing] = useState(false);
+
+  const load = async () => {
+    try { setT(await api<ThreadDetail>(`/threads/${id}`)); setMissing(false); } catch { setMissing(true); }
+  };
+  useEffect(() => {
+    setT(null);
+    load();
+    const i = setInterval(load, 4000);
+    return () => clearInterval(i);
+  }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function retry(messageId: string) {
+    await api(`/messages/${messageId}/retry`, { method: "POST" });
+    load();
+  }
+
+  if (missing && !t) return <div className="p-4 text-sm text-muted-foreground">This thread no longer exists. It may have passed the retention period.</div>;
+  if (!t) return null;
+  const roots = t.items.filter((m) => !m.parent_id || !t.items.some((x) => x.id === m.parent_id));
+
+  return (
+    <div className="flex min-w-0 flex-col">
+      <div className="flex items-start gap-1 px-4 py-2">
+        {onBack && <Button variant="ghost" className="-ml-3 w-11 !px-0 lg:hidden" aria-label="Back" onClick={onBack}><Icon name="back" size="lg" /></Button>}
+        <div className="min-w-0 flex-1">
+          <div className="truncate pl-h">{t.subject}</div>
+          <div className="mt-1 flex flex-wrap items-center gap-2"><StatusChip status={t.status} small /><span className="pl-cap">{t.from} → {t.to}</span></div>
+        </div>
+      </div>
+      <div className="px-4 pb-6 pl-lanes"><Nodes list={roots} all={t.items} ctx={{ onRetry: retry, onOpenApprovals }} /></div>
+    </div>
+  );
+}
