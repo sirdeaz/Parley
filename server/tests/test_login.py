@@ -112,7 +112,8 @@ def test_users_invite_and_password_change(env):
     with TestClient(c.app) as other:
         other.post("/api/ui/auth/login", headers=H, json={"email": "fred@example.com", "password": PW})
         assert other.get("/api/ui/auth/me").status_code == 200
-        assert c.post("/api/ui/auth/password", headers=H, json={"current": PW, "new": "brand new password!"}).status_code == 200
+        r = c.post("/api/ui/auth/password", headers=H, json={"current": PW, "new": "brand new password!"})
+        assert (r.status_code, r.json()["signed_out_elsewhere"]) == (200, 1)
         assert other.get("/api/ui/auth/me").status_code == 401
     assert c.get("/api/ui/auth/me").status_code == 200  # current stays
 

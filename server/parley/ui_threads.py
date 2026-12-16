@@ -74,12 +74,22 @@ def attachment(attachment_id: str, _: User = Depends(auth.current_user), s: Sess
 
 @router.get("/deliveries")
 def deliveries(_: User = Depends(auth.current_user), s: Session = Depends(get_session)):
-    """Messages that failed delivery, or needed retries, newest first."""
-    rows = s.exec(select(Message).where((Message.state == "failed") | (Message.last_error.is_not(None)))
-                  .order_by(Message.created_at.desc()).limit(100)).all()
-    return [{"id": m.id, "thread_id": m.thread_id, "from": m.sender, "to": m.recipient, "type": m.intent,
-             "state": m.state, "attempts": m.attempts, "last_error": m.last_error,
-             "created_at": m.created_at.isoformat()} for m in rows]
+    """Delivery work, newest first. kind: failed (gave up), retrying (an attempt failed, more to come),
+    queued (approved or auto, webhook not yet answered with a 2xx)."""
+    hooks = {a.name for a in s.exec(select(Agent).where(Agent.webhook_url.is_not(None))).all()}
+    rows = s.exec(select(Message).where(
+        (Message.state == "failed") | (Message.last_error.is_not(None))
+        | ((Message.state == "pending") & (Message.delivered_at.is_(None)) & (Message.approval != "waiting"))
+    ).order_by(Message.created_at.desc()).limit(200)).all()
+    out = []
+    for m in rows:
+        kind = "failed" if m.state == "failed" else "retrying" if m.last_error else "queued"
+        if kind == "queued" and m.recipient not in hooks:
+            continue  # pull-only recipient: it reads its inbox, nothing is being delivered
+        out.append({"id": m.id, "thread_id": m.thread_id, "from": m.sender, "to": m.recipient, "type": m.intent,
+                    "kind": kind, "state": m.state, "attempts": m.attempts, "last_error": m.last_error,
+                    "created_at": m.created_at.isoformat()})
+    return out
 
 
 @router.post("/messages/{message_id}/retry", dependencies=write)

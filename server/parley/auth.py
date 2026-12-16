@@ -104,11 +104,14 @@ def start_session(s: Session, user: User, response: Response) -> None:
                         max_age=int(absolute_cap().total_seconds()), path="/")
 
 
-def end_sessions(s: Session, user_id: str, except_id: str | None = None) -> None:
+def end_sessions(s: Session, user_id: str, except_id: str | None = None) -> int:
+    ended = 0
     for row in s.exec(select(UserSession).where(UserSession.user_id == user_id)).all():
         if row.id != except_id:
             s.delete(row)
+            ended += 1
     s.commit()
+    return ended
 
 
 def csrf(x_parley_csrf: str = Header(default="")) -> None:

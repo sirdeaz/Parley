@@ -3,35 +3,53 @@ import { api, type Me } from "./api";
 import { Approvals } from "./approvals/Approvals";
 import { Agents } from "./agents/Agents";
 import { Threads } from "./threads/Threads";
+import { AccountScreen } from "./pages/Account";
+import { DeliveryScreen } from "./pages/Delivery";
+import { SettingsScreen } from "./pages/Settings";
+import { UsersScreen } from "./pages/Users";
 import { Icon, type IconName } from "./icons";
 import { Logo, Button } from "./ui";
 
-type Tab = "approvals" | "threads" | "agents" | "more";
+type Tab = "approvals" | "threads" | "agents" | "more" | "delivery" | "settings" | "account" | "users";
 const TABS: { id: Tab; label: string; icon: IconName }[] = [
   { id: "approvals", label: "Approvals", icon: "inbox" },
   { id: "threads", label: "Threads", icon: "branch" },
   { id: "agents", label: "Agents", icon: "bot" },
   { id: "more", label: "More", icon: "more" },
 ];
+const SIDE: { id: Tab; label: string; icon: IconName }[] = [
+  { id: "approvals", label: "Approvals", icon: "inbox" },
+  { id: "threads", label: "Threads", icon: "branch" },
+  { id: "agents", label: "Agents", icon: "bot" },
+  { id: "delivery", label: "Delivery", icon: "send" },
+  { id: "settings", label: "Settings", icon: "sliders" },
+  { id: "users", label: "Users", icon: "users" },
+  { id: "account", label: "Account", icon: "lock" },
+];
+const MORE: Tab[] = ["more", "delivery", "settings", "account", "users"];
 
-function Soon({ title }: { title: string }) {
+function More({ me, go, onSignOut }: { me: Me; go: (t: Tab) => void; onSignOut: () => void }) {
+  const items: { id: Tab; icon: IconName; title: string; sub: string }[] = [
+    { id: "delivery", icon: "send", title: "Delivery", sub: "Failures, retries and what is queued" },
+    { id: "settings", icon: "sliders", title: "Settings", sub: "Retention, retries and appearance" },
+    ...(me.is_owner ? [{ id: "users" as Tab, icon: "users" as IconName, title: "Users", sub: "Who can sign in" }] : []),
+    { id: "account", icon: "lock", title: "Account", sub: me.email },
+  ];
   return (
-    <div className="px-4 pt-3">
-      <h1 className="m-0 text-display">{title}</h1>
-      <p className="mt-2 text-sm text-muted-foreground">This screen is built in a following step.</p>
-    </div>
-  );
-}
-
-function More({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
-  return (
-    <div className="flex flex-col gap-3 px-4 pt-3">
-      <h1 className="m-0 text-display">More</h1>
-      <div className="pl-card p-4">
-        <div className="pl-over">Signed in as</div>
-        <div className="mt-1 text-body">{me.email}{me.is_owner ? " · owner" : ""}</div>
+    <div className="flex flex-col">
+      <div className="pl-appbar"><div className="grow"><h1 className="m-0 text-display">More</h1></div></div>
+      <div className="flex flex-col gap-3 px-4">
+        <div className="pl-list">
+          {items.map((i) => (
+            <a key={i.id} href={`#${i.id}`} className="pl-li" onClick={(e) => { e.preventDefault(); go(i.id); }}>
+              <Icon name={i.icon} size="lg" />
+              <div className="main"><div className="t">{i.title}</div><div className="s">{i.sub}</div></div>
+              <Icon name="right" />
+            </a>
+          ))}
+        </div>
+        <Button variant="outline" onClick={onSignOut}>Sign out</Button>
       </div>
-      <Button variant="outline" onClick={onSignOut}>Sign out</Button>
     </div>
   );
 }
@@ -51,7 +69,11 @@ export function Shell({ me, insecure, onSignedOut }: { me: Me; insecure: boolean
     tab === "approvals" ? <Approvals onCount={onCount} onOpenThread={(id) => { setThread(id); setTab("threads"); }} /> :
     tab === "threads" ? <Threads selected={thread} onSelect={setThread} onOpenApprovals={() => setTab("approvals")} /> :
     tab === "agents" ? <Agents me={me} /> :
-    <More me={me} onSignOut={signOut} />;
+    tab === "delivery" ? <DeliveryScreen onBack={() => setTab("more")} /> :
+    tab === "settings" ? <SettingsScreen me={me} onBack={() => setTab("more")} /> :
+    tab === "account" ? <AccountScreen me={me} onBack={() => setTab("more")} /> :
+    tab === "users" ? <UsersScreen onBack={() => setTab("more")} /> :
+    <More me={me} go={setTab} onSignOut={signOut} />;
 
   const badge = (id: Tab) => (id === "approvals" && waiting > 0 ? <span className="pl-count pl-count-waiting">{waiting}</span> : null);
 
@@ -60,7 +82,7 @@ export function Shell({ me, insecure, onSignedOut }: { me: Me; insecure: boolean
       {/* Desktop sidebar (>= 1024px) */}
       <aside className="pl-side hidden lg:flex lg:min-h-dvh">
         <div className="mb-2 px-2 pb-3"><Logo /></div>
-        {TABS.filter((t) => t.id !== "more").map((t) => (
+        {SIDE.filter((t) => t.id !== "users" || me.is_owner).map((t) => (
           <button key={t.id} type="button" className={`pl-nav ${tab === t.id ? "on" : ""}`} aria-current={tab === t.id ? "page" : undefined} onClick={() => setTab(t.id)}>
             <Icon name={t.icon} size="lg" />{t.label}{badge(t.id)}
           </button>
@@ -83,7 +105,7 @@ export function Shell({ me, insecure, onSignedOut }: { me: Me; insecure: boolean
       {/* Phone tab bar (< 1024px) */}
       <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-10 grid h-[calc(var(--tabbar-height)+env(safe-area-inset-bottom))] grid-cols-4 border-t border-border bg-card pb-[env(safe-area-inset-bottom)] lg:hidden">
         {TABS.map((t) => (
-          <button key={t.id} type="button" className={`pl-tab ${tab === t.id ? "on" : ""}`} aria-current={tab === t.id ? "page" : undefined} onClick={() => setTab(t.id)}>
+          <button key={t.id} type="button" className={`pl-tab ${tab === t.id || (t.id === "more" && MORE.includes(tab)) ? "on" : ""}`} aria-current={tab === t.id ? "page" : undefined} onClick={() => setTab(t.id)}>
             <Icon name={t.icon} size="xl" />{t.label}{badge(t.id)}
           </button>
         ))}
