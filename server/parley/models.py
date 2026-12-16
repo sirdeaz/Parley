@@ -1,0 +1,62 @@
+import json
+import uuid
+from datetime import datetime, timezone
+from typing import Optional
+
+from sqlmodel import Field, SQLModel
+
+
+def now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def new_id(prefix: str) -> str:
+    return f"{prefix}_{uuid.uuid4().hex[:12]}"
+
+
+THREAD_STATUSES = ("open", "waiting_approval", "in_progress", "done", "failed")
+
+
+class Agent(SQLModel, table=True):
+    id: str = Field(default_factory=lambda: new_id("agt"), primary_key=True)
+    name: str = Field(unique=True, index=True)
+    token_hash: str = Field(index=True)
+    webhook_url: Optional[str] = None
+    revoked: bool = False
+    created_at: datetime = Field(default_factory=now)
+
+
+class Thread(SQLModel, table=True):
+    id: str = Field(default_factory=lambda: new_id("thr"), primary_key=True)
+    status: str = "open"
+    created_at: datetime = Field(default_factory=now)
+    updated_at: datetime = Field(default_factory=now)
+
+
+class Message(SQLModel, table=True):
+    id: str = Field(default_factory=lambda: new_id("msg"), primary_key=True)
+    thread_id: str = Field(foreign_key="thread.id", index=True)
+    parent_id: Optional[str] = Field(default=None, foreign_key="message.id")
+    sender: str = Field(index=True)
+    recipient: str = Field(index=True)
+    intent: str
+    payload_json: str = "{}"
+    state: str = "pending"  # pending | acknowledged
+    created_at: datetime = Field(default_factory=now)
+    acked_at: Optional[datetime] = None
+
+    @property
+    def payload(self):
+        return json.loads(self.payload_json)
+
+
+class Event(SQLModel, table=True):
+    """Append-only log. Never updated or deleted outside the retention job."""
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    at: datetime = Field(default_factory=now, index=True)
+    kind: str = Field(index=True)  # message.sent, message.acked, ...
+    thread_id: Optional[str] = Field(default=None, index=True)
+    message_id: Optional[str] = None
+    actor: Optional[str] = None
+    data_json: str = "{}"
