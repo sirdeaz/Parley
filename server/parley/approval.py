@@ -1,0 +1,53 @@
+"""Approval mode: the broker gates whether and when a request arrives (spec 3.2)."""
+import json
+from datetime import datetime, timezone
+
+from sqlmodel import Session
+
+from .models import Agent, Event, Message, Thread, now
+
+MODES = ("strict", "ask_types", "auto")
+RULES = ("ask", "auto")
+SYSTEM = "parley"
+
+
+def decide(recipient: Agent, request_type: str) -> tuple[bool, str]:
+    """Returns (needs_human, rule) where rule is the sentence shown next to the decision."""
+    override = recipient.approval_rules.get(request_type)
+    if override in RULES:
+        return override == "ask", f"override {request_type}: {override}"
+    if recipient.approval_mode == "strict":
+        return True, "baseline strict"
+    return False, f"baseline {recipient.approval_mode}"
+
+
+def _log(s: Session, kind: str, m: Message, actor: str, **data) -> None:
+    s.add(Event(kind=kind, actor=actor, thread_id=m.thread_id, message_id=m.id, data_json=json.dumps(data)))
+
+
+def hold(s: Session, m: Message, thread: Thread, rule: str) -> None:
+    m.state, m.approval, m.approval_rule = "waiting_approval", "waiting", rule
+    thread.status = "waiting_approval"
+    _log(s, "approval.requested", m, m.sender, rule=rule, intent=m.intent)
+
+
+def approve(s: Session, m: Message, user_email: str) -> None:
+    m.state, m.approval, m.decided_by, m.decided_at = "pending", "approved", user_email, now()
+    thread = s.get(Thread, m.thread_id)
+    thread.status, thread.updated_at = "in_progress", now()
+    _log(s, "approval.approved", m, user_email)
+
+
+def reject(s: Session, m: Message, user_email: str, reason: str | None) -> Message:
+    m.state, m.approval, m.decided_by, m.decided_at = "rejected", "rejected", user_email, now()
+    thread = s.get(Thread, m.thread_id)
+    thread.status, thread.updated_at = "open", now()
+    _log(s, "approval.rejected", m, user_email, reason=reason)
+    note = Message(thread_id=m.thread_id, parent_id=m.id, sender=SYSTEM, recipient=m.sender,
+                   intent="approval.rejected", approval="auto", approval_rule="system",
+                   payload_json=json.dumps({"message_id": m.id, "to": m.recipient, "intent": m.intent,
+                                            "rejected_by": user_email, "reason": reason}))
+    s.add(note)
+    s.flush()
+    _log(s, "message.sent", note, SYSTEM, to=m.sender, intent="approval.rejected")
+    return note

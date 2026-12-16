@@ -23,8 +23,14 @@ class Agent(SQLModel, table=True):
     token_hash: str = Field(index=True)
     webhook_url: Optional[str] = None
     webhook_secret: str = Field(default_factory=lambda: "whsec_" + uuid.uuid4().hex + uuid.uuid4().hex)
+    approval_mode: str = "strict"  # strict | ask_types | auto (baseline for requests TO this agent)
+    approval_rules_json: str = "{}"  # {request type: "ask" | "auto"}
     revoked: bool = False
     created_at: datetime = Field(default_factory=now)
+
+    @property
+    def approval_rules(self) -> dict:
+        return json.loads(self.approval_rules_json)
 
 
 class Thread(SQLModel, table=True):
@@ -42,10 +48,15 @@ class Message(SQLModel, table=True):
     recipient: str = Field(index=True)
     intent: str
     payload_json: str = "{}"
-    state: str = "pending"  # pending | acknowledged | failed (delivery gave up)
+    state: str = "pending"  # waiting_approval | pending | acknowledged | failed | rejected
     attempts: int = 0
     last_error: Optional[str] = None
     delivered_at: Optional[datetime] = None
+    # Approval: "auto" (no human needed), "waiting", "approved", "rejected"
+    approval: str = "auto"
+    approval_rule: Optional[str] = None  # which rule decided: shown to the human
+    decided_by: Optional[str] = None  # user email
+    decided_at: Optional[datetime] = None
     created_at: datetime = Field(default_factory=now)
     acked_at: Optional[datetime] = None
 

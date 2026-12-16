@@ -13,8 +13,12 @@ def env(tmp_path, monkeypatch):
     db.reset_engine()
     from parley.main import app
     with Session(db.get_engine()) as s:
-        _, ta = create_agent(s, "infinitary")
-        _, tb = create_agent(s, "hermes")
+        a, ta = create_agent(s, "infinitary")
+        a.approval_mode = "auto"
+        s.add(a)
+        b, tb = create_agent(s, "hermes")
+        b.approval_mode = "auto"
+        s.add(b); s.commit()
     h = lambda t: {"Authorization": f"Bearer {t}"}
     return TestClient(app), h(ta), h(tb)
 
@@ -42,7 +46,7 @@ def test_send_inbox_ack_thread(env):
     t = c.get(f"/api/agent/threads/{m['thread_id']}", headers=a).json()
     assert [x["intent"] for x in t["messages"]] == ["deploy", "result"]
     with Session(db.get_engine()) as s:
-        assert [e.kind for e in s.exec(select(Event).order_by(Event.id))] == ["message.sent", "message.acked", "message.sent"]
+        assert [e.kind for e in s.exec(select(Event).order_by(Event.id))] == ["message.sent", "approval.auto", "message.acked", "message.sent", "approval.auto"]
 
 
 def test_validation(env):
