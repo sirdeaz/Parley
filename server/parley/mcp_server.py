@@ -40,6 +40,9 @@ class Broker:
     def thread(self, thread_id):
         return self._json(self.http.get(f"/api/agent/threads/{thread_id}"))
 
+    def set_status(self, thread_id, status):
+        return self._json(self.http.post(f"/api/agent/threads/{thread_id}/status", json={"status": status}))
+
     def upload(self, path: str):
         p = Path(path)
         return self._json(self.http.post("/api/agent/attachments", params={"filename": p.name},
@@ -80,6 +83,11 @@ def build(broker: Broker) -> MCPServer:
     def read_thread(thread_id: str) -> dict:
         """Read a thread you take part in: its status and all messages."""
         return broker.thread(thread_id)
+
+    @mcp.tool()
+    def set_thread_status(thread_id: str, status: str) -> dict:
+        """Mark a thread you take part in as "done", or reopen it with "open"."""
+        return broker.set_status(thread_id, status)
 
     @mcp.tool()
     def upload_attachment(path: str) -> dict:
