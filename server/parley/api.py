@@ -6,6 +6,7 @@ from pydantic import BaseModel
 from sqlmodel import Session, select
 
 from .agents import current_agent
+from . import approval
 from .db import get_session
 from .delivery import deliver
 from .models import Agent, Event, Message, Thread, now
@@ -30,12 +31,14 @@ def msg_out(m: Message) -> dict:
     return {"id": m.id, "thread_id": m.thread_id, "parent_id": m.parent_id, "from": m.sender,
             "to": m.recipient, "intent": m.intent, "payload": m.payload, "state": m.state,
             "attempts": m.attempts, "last_error": m.last_error,
+            "approval": m.approval, "approval_rule": m.approval_rule,
             "created_at": m.created_at.isoformat()}
 
 
 @router.post("/messages", status_code=201)
 def send(body: SendIn, background: BackgroundTasks, agent: Agent = Depends(current_agent), s: Session = Depends(get_session)):
-    if not s.exec(select(Agent).where(Agent.name == body.to, Agent.revoked == False)).first():  # noqa: E712
+    recipient = s.exec(select(Agent).where(Agent.name == body.to, Agent.revoked == False)).first()  # noqa: E712
+    if not recipient:
         raise HTTPException(404, f"Unknown recipient '{body.to}'")
     parent = s.get(Message, body.parent_id) if body.parent_id else None
     if body.parent_id and not parent:
@@ -57,9 +60,16 @@ def send(body: SendIn, background: BackgroundTasks, agent: Agent = Depends(curre
     s.add(m)
     s.flush()
     log(s, "message.sent", agent.name, thread.id, m.id, to=body.to, intent=body.intent)
+    needs_human, rule = approval.decide(recipient, body.intent)
+    m.approval_rule = rule
+    if needs_human:
+        approval.hold(s, m, thread, rule)  # not delivered until a human approves
+    else:
+        log(s, "approval.auto", approval.SYSTEM, thread.id, m.id, rule=rule)
     s.commit()
     s.refresh(m)
-    background.add_task(deliver, m.id)
+    if not needs_human:
+        background.add_task(deliver, m.id)
     return msg_out(m)
 
 

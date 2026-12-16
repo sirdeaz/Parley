@@ -1,10 +1,14 @@
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+import json
+
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 from sqlmodel import Session, func, select
 
-from . import auth
+from . import approval, auth
 from .auth_models import AuthEvent, OneTimeToken, SetupCode, User, UserSession, utcnow
 from .db import get_session
+from .delivery import deliver
+from .models import Agent, Message, Thread
 
 router = APIRouter(prefix="/api/ui", tags=["dashboard"])
 write = [Depends(auth.csrf)]
@@ -143,3 +147,78 @@ def add_user(body: NewUserIn, _: User = Depends(auth.owner_only), s: Session = D
     s.add(user)
     s.commit()
     return {**user_out(user), "invite_token": auth.issue_link_token(s, user)}
+
+
+# ---- approvals -------------------------------------------------------------
+
+def approval_out(m: Message) -> dict:
+    return {"id": m.id, "thread_id": m.thread_id, "from": m.sender, "to": m.recipient,
+            "type": m.intent, "payload": m.payload, "rule": m.approval_rule,
+            "requested_at": m.created_at.isoformat()}
+
+
+@router.get("/approvals")
+def approvals(_: User = Depends(auth.current_user), s: Session = Depends(get_session)):
+    rows = s.exec(select(Message).where(Message.state == "waiting_approval").order_by(Message.created_at)).all()
+    return [approval_out(m) for m in rows]
+
+
+def _waiting(s: Session, message_id: str) -> Message:
+    m = s.get(Message, message_id)
+    if not m or m.state != "waiting_approval":
+        raise HTTPException(404, "Nothing waiting with that id")
+    return m
+
+
+@router.post("/approvals/{message_id}/approve", dependencies=write)
+def approve(message_id: str, background: BackgroundTasks, user: User = Depends(auth.current_user),
+            s: Session = Depends(get_session)):
+    m = _waiting(s, message_id)
+    approval.approve(s, m, user.email)
+    s.commit()
+    background.add_task(deliver, m.id)
+    return {"id": m.id, "state": m.state, "decided_by": m.decided_by}
+
+
+class RejectIn(BaseModel):
+    reason: str | None = None
+
+
+@router.post("/approvals/{message_id}/reject", dependencies=write)
+def reject(message_id: str, body: RejectIn, user: User = Depends(auth.current_user),
+           s: Session = Depends(get_session)):
+    m = _waiting(s, message_id)
+    approval.reject(s, m, user.email, body.reason)
+    s.commit()
+    return {"id": m.id, "state": m.state, "decided_by": m.decided_by}
+
+
+# ---- agents: approval settings ----------------------------------------------
+
+def agent_out(a: Agent) -> dict:
+    return {"name": a.name, "webhook_url": a.webhook_url, "revoked": a.revoked,
+            "approval_mode": a.approval_mode, "approval_rules": a.approval_rules}
+
+
+@router.get("/agents")
+def agents(_: User = Depends(auth.current_user), s: Session = Depends(get_session)):
+    return [agent_out(a) for a in s.exec(select(Agent).order_by(Agent.name)).all()]
+
+
+class ApprovalSettingsIn(BaseModel):
+    approval_mode: str
+    approval_rules: dict[str, str] = {}
+
+
+@router.put("/agents/{name}/approval", dependencies=write)
+def set_approval(name: str, body: ApprovalSettingsIn, _: User = Depends(auth.current_user),
+                 s: Session = Depends(get_session)):
+    a = s.exec(select(Agent).where(Agent.name == name)).first()
+    if not a:
+        raise HTTPException(404, "Unknown agent")
+    if body.approval_mode not in approval.MODES or any(v not in approval.RULES for v in body.approval_rules.values()):
+        raise HTTPException(422, f"mode must be one of {approval.MODES}; rules must be one of {approval.RULES}")
+    a.approval_mode = body.approval_mode
+    a.approval_rules_json = json.dumps(body.approval_rules)
+    s.commit()
+    return agent_out(a)
