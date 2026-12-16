@@ -69,3 +69,28 @@ export function Heading({ title, children }: { title: string; children?: ReactNo
     </div>
   );
 }
+
+export function Stepper({ value, onChange, min, max, unit = "", disabled, label }:
+  { value: number; onChange: (v: number) => void; min: number; max: number; unit?: string; disabled?: boolean; label: string }) {
+  return (
+    <div className={`pl-stepper ${disabled ? "opacity-50" : ""}`} role="group" aria-label={label}>
+      <button type="button" aria-label={`Decrease ${label}`} disabled={disabled || value <= min} onClick={() => onChange(value - 1)}>−</button>
+      <b aria-live="polite">{value}{unit}</b>
+      <button type="button" aria-label={`Increase ${label}`} disabled={disabled || value >= max} onClick={() => onChange(value + 1)}>+</button>
+    </div>
+  );
+}
+
+/** Sub-screen title bar. Back only on phones: on desktop the sidebar is the way back. */
+export function Page({ title, onBack, children }: { title: string; onBack?: () => void; children: ReactNode }) {
+  return (
+    <div className="flex flex-col">
+      <div className="pl-appbar">
+        {onBack && <Button variant="ghost" className="-ml-3 w-11 !px-0 lg:hidden" aria-label="Back" onClick={onBack}>
+          <svg className="pl-ico lg" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg></Button>}
+        <div className="grow"><h1 className="m-0 text-title">{title}</h1></div>
+      </div>
+      <div className="flex flex-col gap-3 px-4 pb-6">{children}</div>
+    </div>
+  );
+}

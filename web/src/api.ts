@@ -54,3 +54,6 @@ export type ThreadDetail = ThreadRow & { items: ThreadMsg[] };
 
 export type AgentMode = "strict" | "ask_types" | "auto";
 export type Agent = { name: string; webhook_url: string | null; revoked: boolean; approval_mode: AgentMode; approval_rules: Record<string, "ask" | "auto"> };
+
+export type Delivery = { id: string; thread_id: string; from: string; to: string; type: string; kind: "failed" | "retrying" | "queued"; state: string; attempts: number; last_error: string | null; created_at: string };
+export type UserRow = { id: string; email: string; is_owner: boolean };

@@ -75,7 +75,7 @@ def test_failed_delivery_listed_and_retried(env):
     m = send(agent, t["infinitary"])
     delivery.deliver(m["id"], httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(500))))
     d = ui.get("/api/ui/deliveries").json()
-    assert [(x["id"], x["state"], x["attempts"]) for x in d] == [(m["id"], "failed", 3)]
+    assert [(x["id"], x["kind"], x["attempts"]) for x in d] == [(m["id"], "failed", 3)]
     assert ui.get(f"/api/ui/threads/{m['thread_id']}").json()["failed"] is True
     ui.put("/api/ui/agents/hermes/webhook", headers=H, json={"webhook_url": ""})  # background retry then has no target
     assert ui.post(f"/api/ui/messages/{m['id']}/retry", headers=H).json()["state"] == "pending"
@@ -102,3 +102,17 @@ def test_agent_management(env):
     ui.post("/api/ui/agents/bosun/revoke", headers=H)
     assert agent.get("/api/agent/inbox", headers={"Authorization": f"Bearer {rotated}"}).status_code == 401
     assert ui.put("/api/ui/agents/ghost/webhook", headers=H, json={}).status_code == 404
+
+
+def test_deliveries_kinds_and_pull_only_agents_are_not_queued(env):
+    ui, agent, t = env
+    quiet = send(agent, t["infinitary"])  # hermes has no webhook: pull only
+    assert ui.get("/api/ui/deliveries").json() == []
+    ui.put("/api/ui/agents/hermes/webhook", headers=H, json={"webhook_url": "http://hermes.test/hook"})
+    # TestClient would deliver in the background; insert the state directly instead
+    from parley.models import Message
+    with Session(db.get_engine()) as s:
+        s.get(Message, quiet["id"]).delivered_at = None
+        s.get(Message, quiet["id"]).last_error = "ConnectError: refused"
+        s.commit()
+    assert [x["kind"] for x in ui.get("/api/ui/deliveries").json()] == ["retrying"]

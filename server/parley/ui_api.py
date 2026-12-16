@@ -109,8 +109,7 @@ def change_password(body: PasswordIn, sess: UserSession = Depends(auth.current_s
     auth.check_password_policy(body.new)
     user.password_hash = auth.ph.hash(body.new)
     s.commit()
-    auth.end_sessions(s, user.id, except_id=sess.id)
-    return {"ok": True}
+    return {"ok": True, "signed_out_elsewhere": auth.end_sessions(s, user.id, except_id=sess.id)}
 
 
 class RedeemIn(BaseModel):
