@@ -72,6 +72,9 @@ def login(body: LoginIn, response: Response, request: Request, s: Session = Depe
         ok = False
     if not ok:
         auth.record(s, "login.fail", email, ip)
+        left = auth.lockout_remaining(s, email, ip)
+        if left > 0:  # this miss tripped the lockout: say so now, not on the next try
+            raise HTTPException(429, "Too many attempts. Try again later.", headers={"Retry-After": str(left)})
         raise HTTPException(401, GENERIC)
     auth.record(s, "login.ok", email, ip)
     auth.start_session(s, user, response)
