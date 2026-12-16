@@ -4,7 +4,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request,
 from pydantic import BaseModel
 from sqlmodel import Session, func, select
 
-from . import approval, auth
+from . import approval, auth, settings
 from .auth_models import AuthEvent, OneTimeToken, SetupCode, User, UserSession, utcnow
 from .db import get_session
 from .delivery import deliver
@@ -222,3 +222,25 @@ def set_approval(name: str, body: ApprovalSettingsIn, _: User = Depends(auth.cur
     a.approval_rules_json = json.dumps(body.approval_rules)
     s.commit()
     return agent_out(a)
+
+
+# ---- settings -----------------------------------------------------------------
+
+@router.get("/settings")
+def get_settings(_: User = Depends(auth.current_user), s: Session = Depends(get_session)):
+    return settings.all_settings(s)
+
+
+class SettingsIn(BaseModel):
+    retention_days: int | None = None
+    webhook_retries: int | None = None
+
+
+@router.put("/settings", dependencies=write)
+def put_settings(body: SettingsIn, _: User = Depends(auth.owner_only), s: Session = Depends(get_session)):
+    try:
+        for key, value in body.model_dump(exclude_none=True).items():
+            settings.put(s, key, value)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    return settings.all_settings(s)

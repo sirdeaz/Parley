@@ -8,6 +8,7 @@ import time
 import httpx
 from sqlmodel import Session
 
+from . import settings
 from .db import get_engine
 from .models import Agent, Event, Message, Thread, now
 from sqlmodel import select
@@ -15,8 +16,10 @@ from sqlmodel import select
 SYSTEM_SENDER = "parley"
 
 
-def retries() -> int:
-    return int(os.environ.get("PARLEY_WEBHOOK_RETRIES", "2"))
+def retries(s: Session | None = None) -> int:
+    if s is None:
+        return int(os.environ.get("PARLEY_WEBHOOK_RETRIES", "2"))
+    return settings.get(s, "webhook_retries")
 
 
 def backoff(attempt: int) -> float:
@@ -57,7 +60,8 @@ def deliver(message_id: str, client: httpx.Client | None = None) -> None:
             if not agent or not agent.webhook_url:
                 return  # pull-only agent: it reads its inbox
             body = json.dumps(_payload(m)).encode()
-            for attempt in range(1, retries() + 2):
+            n_retries = retries(s)
+            for attempt in range(1, n_retries + 2):
                 ts = str(int(time.time()))
                 try:
                     r = client.post(agent.webhook_url, content=body, headers={
@@ -72,7 +76,7 @@ def deliver(message_id: str, client: httpx.Client | None = None) -> None:
                     m.attempts, m.last_error = attempt, f"{type(e).__name__}: {e}"[:300]
                     _log(s, "delivery.error", m, attempt=attempt, error=m.last_error)
                     s.commit()
-                    if attempt <= retries():
+                    if attempt <= n_retries:
                         time.sleep(backoff(attempt))
             m.state = "failed"
             _log(s, "delivery.failed", m, attempts=m.attempts)

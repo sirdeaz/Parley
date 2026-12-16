@@ -75,3 +75,20 @@ class Event(SQLModel, table=True):
     message_id: Optional[str] = None
     actor: Optional[str] = None
     data_json: str = "{}"
+
+
+class Attachment(SQLModel, table=True):
+    """File stored next to the database; the row points to it."""
+
+    id: str = Field(default_factory=lambda: new_id("att"), primary_key=True)
+    uploader: str = Field(index=True)  # agent name
+    message_id: Optional[str] = Field(default=None, foreign_key="message.id", index=True)
+    filename: str
+    content_type: str = "application/octet-stream"
+    size: int = 0
+    created_at: datetime = Field(default_factory=now, index=True)
+
+
+class Setting(SQLModel, table=True):
+    key: str = Field(primary_key=True)
+    value: str

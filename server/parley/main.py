@@ -1,12 +1,20 @@
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI
 from sqlmodel import Session
 
-from . import auth
+from . import auth, retention
 from .api import router
 from .db import get_engine
 from .ui_api import router as ui_router
+
+
+async def purge_forever(every_seconds: int = 3600):
+    while True:
+        with Session(get_engine()) as s:
+            retention.purge(s)
+        await asyncio.sleep(every_seconds)
 
 
 @asynccontextmanager
@@ -14,7 +22,11 @@ async def lifespan(_: FastAPI):
     auth.check_transport()
     with Session(get_engine()) as s:
         auth.ensure_setup_code(s)
+    task = asyncio.create_task(purge_forever())
     yield
+    task.cancel()
+    with suppress(asyncio.CancelledError):
+        await task
 
 
 app = FastAPI(title="Parley", lifespan=lifespan)
