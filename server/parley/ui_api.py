@@ -210,8 +210,8 @@ def reject(message_id: str, body: RejectIn, user: User = Depends(auth.current_us
 # ---- agents: approval settings ----------------------------------------------
 
 def agent_out(a: Agent) -> dict:
-    return {"name": a.name, "webhook_url": a.webhook_url, "revoked": a.revoked,
-            "approval_mode": a.approval_mode, "approval_rules": a.approval_rules}
+    from .ui_threads import agent_view
+    return agent_view(a)
 
 
 @router.get("/agents")

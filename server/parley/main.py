@@ -10,6 +10,7 @@ from sqlmodel import Session
 from . import auth, retention
 from .api import router
 from .db import get_engine
+from . import mcp_http
 from .ui_api import router as ui_router
 from .ui_threads import router as ui_threads_router
 
@@ -27,7 +28,8 @@ async def lifespan(_: FastAPI):
     with Session(get_engine()) as s:
         auth.ensure_setup_code(s)
     task = asyncio.create_task(purge_forever())
-    yield
+    async with mcp_http.gate.running():
+        yield
     task.cancel()
     with suppress(asyncio.CancelledError):
         await task
@@ -37,6 +39,7 @@ app = FastAPI(title="Parley", lifespan=lifespan)
 app.include_router(router)
 app.include_router(ui_router)
 app.include_router(ui_threads_router)
+app.router.add_route("/mcp", mcp_http.gate)  # agents' MCP endpoint, same token as /api/agent
 
 
 @app.get("/api/health")

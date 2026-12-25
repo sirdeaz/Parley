@@ -3,6 +3,7 @@ import { api, ApiError, type Agent, type AgentMode, type Me } from "../api";
 import { Icon } from "../icons";
 import { hueFor } from "../parts";
 import { Alert, Button, Field } from "../ui";
+import { Connect, type Creds } from "./Connect";
 
 const MODES: { id: AgentMode; label: string; icon: "lock" | "hand" | "zap"; line: string }[] = [
   { id: "strict", label: "Strict", icon: "lock", line: "Everything waits for you." },
@@ -59,11 +60,15 @@ function AddAgent({ onCreated, onCancel }: { onCreated: (a: Agent & { token: str
 
 function Created({ a, onDone }: { a: Agent & { token: string; webhook_secret: string }; onDone: () => void }) {
   return (
+    <div className="flex flex-col gap-4 pb-6">
     <div className="flex flex-col gap-3 px-4">
       <h1 className="m-0 text-display">{a.name} is ready</h1>
       <Secret title="Agent token: copy it now" value={a.token} note="Shown once. Parley stores only a hash. The agent sends it with every call." />
       <Secret title="Webhook signing secret" value={a.webhook_secret} note="The receiver verifies webhook signatures with this. You can show it again later." />
-      <Button variant="outline" onClick={onDone}>Done</Button>
+      <h2 className="pl-h m-0">Connect it</h2>
+    </div>
+    <Connect agent={a} creds={a} owner />
+    <div className="px-4"><Button variant="outline" className="w-full" onClick={onDone}>Done</Button></div>
     </div>
   );
 }
@@ -182,7 +187,8 @@ function Approvals({ agent, reload }: { agent: Agent; reload: () => void }) {
 }
 
 function Detail({ agent, owner, reload, onBack }: { agent: Agent; owner: boolean; reload: () => void; onBack: () => void }) {
-  const [tab, setTab] = useState<"conn" | "appr">("conn");
+  const [tab, setTab] = useState<"conn" | "setup" | "appr">("conn");
+  const [creds, setCreds] = useState<Creds | null>(null);
   return (
     <div className="flex flex-col gap-3 pb-6">
       <div className="pl-appbar">
@@ -194,13 +200,15 @@ function Detail({ agent, owner, reload, onBack }: { agent: Agent; owner: boolean
         <ModeChip agent={agent} />
       </div>
       <div className="pl-tabs mx-4" role="tablist">
-        {([["conn", "Connection"], ["appr", "Approvals"]] as const).map(([id, label]) => (
+        {([["conn", "Connection"], ["setup", "Connect"], ["appr", "Approvals"]] as const).map(([id, label]) => (
           <button key={id} role="tab" aria-selected={tab === id} type="button" onClick={() => setTab(id)}
             className={`border-0 bg-transparent px-0 py-2 text-label font-semibold ${tab === id ? "-mb-px border-b-2 border-primary text-foreground" : "text-muted-foreground"}`}
             style={{ borderBottom: tab === id ? "2px solid var(--primary)" : "2px solid transparent" }}>{label}</button>
         ))}
       </div>
-      {tab === "conn" ? <Connection agent={agent} owner={owner} reload={reload} /> : <Approvals key={agent.name} agent={agent} reload={reload} />}
+      {tab === "conn" ? <Connection agent={agent} owner={owner} reload={reload} />
+        : tab === "setup" ? <Connect key={creds?.token ?? "none"} agent={agent} creds={creds} owner={owner} onRotated={setCreds} />
+        : <Approvals key={agent.name} agent={agent} reload={reload} />}
     </div>
   );
 }

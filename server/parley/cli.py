@@ -19,15 +19,19 @@ HERMES_PROMPT = (
     "(to {from}, thread_id {thread_id}, parent_id {id}). read_inbox shows anything you missed.")
 
 
+def hermes_mcp_yaml(parley_url, token):
+    """Hermes talks to the broker's own MCP endpoint: a URL and a header, nothing to install."""
+    return ("mcp_servers:\n  parley:\n"
+            f"    url: {parley_url.rstrip('/')}/mcp\n"
+            f"    headers:\n      Authorization: \"Bearer {token}\"\n")
+
+
 def hermes_plan(name, route, hermes_url, parley_url, token, secret):
-    """The commands that wire Hermes to Parley, plus the wake URL Parley must post to."""
+    """The Hermes setup: the wake URL Parley posts to, the command that creates that route, the MCP config."""
     wake_url = f"{hermes_url.rstrip('/')}/webhooks/{route}"
-    return wake_url, [
-        ["hermes", "webhook", "subscribe", route, "--secret", secret, "--signature", "generic",
-         "--prompt", HERMES_PROMPT, "--description", "Parley wake-up"],
-        ["hermes", "mcp", "add", "parley", "--env", f"PARLEY_URL={parley_url}", f"PARLEY_TOKEN={token}",
-         "--", "parley-mcp"],
-    ]
+    cmd = ["hermes", "webhook", "subscribe", route, "--secret", secret, "--signature", "generic",
+           "--prompt", HERMES_PROMPT, "--description", "Parley wake-up"]
+    return wake_url, [cmd], hermes_mcp_yaml(parley_url, token)
 
 
 def connect_hermes(a):
@@ -41,12 +45,14 @@ def connect_hermes(a):
             s.commit()
         else:
             agent, token = create_agent(s, a.name, wake_url)
-        wake_url, cmds = hermes_plan(a.name, a.route, a.hermes_url, a.parley_url, token, agent.webhook_secret)
+        wake_url, cmds, mcp_yaml = hermes_plan(a.name, a.route, a.hermes_url, a.parley_url, token, agent.webhook_secret)
     print(f"Agent '{a.name}' registered; Parley will POST wake-ups to {wake_url}\n")
     print("Hermes needs (once): WEBHOOK_ENABLED=true in ~/.hermes/.env, then restart its gateway.")
-    print("Then these two commands (run here on the Hermes host, or pass --apply to run them now):\n")
+    print("1. Wake route (run on the Hermes host, or pass --apply to run it now):\n")
     for c in cmds:
         print("  " + shlex.join(c))
+    print("\n2. Tools: add this to Hermes' config.yaml (no package to install), then restart the gateway:\n")
+    print("  " + mcp_yaml.replace("\n", "\n  ").rstrip())
     if a.apply:
         for c in cmds:
             subprocess.run(c, check=True)
@@ -73,6 +79,9 @@ def main(argv=None):
         connect_hermes(a)
     elif a.cmd == "create-agent":
         with Session(get_engine()) as s:
+            if s.exec(select(Agent).where(Agent.name == a.name)).first():
+                raise SystemExit(f"An agent named '{a.name}' already exists. For a new token, rotate it in the "
+                                 f"dashboard (Agents > {a.name} > Connect) or run: parley connect-hermes --name {a.name} ...")
             agent, token = create_agent(s, a.name, a.webhook_url)
         print(f"agent: {agent.name}\ntoken: {token}\nwebhook secret: {agent.webhook_secret}")
     elif a.cmd == "purge":
