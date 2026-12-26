@@ -11,6 +11,7 @@ dev = ["pytest>=8"]
 parley = "parley.cli:main"
 parley-mcp = "parley.mcp_server:main"
 parley-receiver = "parley.receiver:main"
+parley-infinitary-receiver = "parley.infinitary_receiver:main"
 
 [build-system]
 requires = ["setuptools>=68"]

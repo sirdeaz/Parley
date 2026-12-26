@@ -17,6 +17,21 @@ from .delivery import verify
 
 
 def make_handler(secret: str, command: list[str]):
+    """Generic receiver: start `command` with the message JSON on stdin."""
+    def wake(msg: dict, body: bytes) -> tuple[int, str]:
+        env = {**os.environ, "PARLEY_MESSAGE_ID": str(msg.get("id", "")),
+               "PARLEY_THREAD_ID": str(msg.get("thread_id", "")),
+               "PARLEY_FROM": str(msg.get("from", "")), "PARLEY_INTENT": str(msg.get("intent", ""))}
+        p = subprocess.Popen(command, stdin=subprocess.PIPE, env=env)
+        p.stdin.write(body)
+        p.stdin.close()
+        return 202, "started"
+
+    return make_signed_handler(secret, wake)
+
+
+def make_signed_handler(secret: str, wake):
+    """HTTP handler that checks Parley's signature, then calls wake(msg, body) -> (status, text)."""
     class Handler(BaseHTTPRequestHandler):
         def _reply(self, code: int, text: str = ""):
             self.send_response(code)
@@ -36,13 +51,9 @@ def make_handler(secret: str, command: list[str]):
                 msg = json.loads(body)
             except ValueError:
                 return self._reply(400, "bad json")
-            env = {**os.environ, "PARLEY_MESSAGE_ID": str(msg.get("id", "")),
-                   "PARLEY_THREAD_ID": str(msg.get("thread_id", "")),
-                   "PARLEY_FROM": str(msg.get("from", "")), "PARLEY_INTENT": str(msg.get("intent", ""))}
-            p = subprocess.Popen(command, stdin=subprocess.PIPE, env=env)
-            p.stdin.write(body)
-            p.stdin.close()
-            self._reply(202, "started")
+            if not isinstance(msg, dict):
+                return self._reply(400, "bad json")
+            self._reply(*wake(msg, body))
 
         def log_message(self, *a):
             pass
