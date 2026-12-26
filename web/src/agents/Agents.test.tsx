@@ -116,20 +116,28 @@ describe("Agents", () => {
     expect(await within(screen.getByRole("region", { name: "Check it" })).findByRole("alert")).toHaveTextContent("must start with http://");
   });
 
-  // Accepted plan: the signing secret is fetched and shown only on Show or Copy.
-  it("asks for the signing secret only on Show or Copy, and shows it when copying fails", async () => {
+  // Accepted plan: the secret is fetched only on Show or Copy. Owner's choice: copy it another way, still hidden.
+  it("copies the hidden signing secret where the browser has no clipboard, and keeps it hidden", async () => {
     const calls = mock({ "GET /api/ui/agents/bosun/secret": { webhook_secret: "whsec_S" } });
     const user = userEvent.setup();
-    // plain HTTP away from localhost: the browser refuses the clipboard
+    // plain HTTP away from localhost: no clipboard API; jsdom has no execCommand of its own
     vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("blocked"));
+    const selected: string[] = [];
+    let works = true;
+    document.execCommand = vi.fn(() => { selected.push((document.querySelector("textarea") as HTMLTextAreaElement).value); return works; });
     render(<Agents me={owner} />);
     await user.click(await screen.findByText("bosun"));
     await user.click(screen.getByRole("tab", { name: "Connect" }));
-    expect(screen.getByLabelText("signing secret").textContent).toBe("whsec_••••••••");
     expect(calls.some((c) => c.url.endsWith("/secret"))).toBe(false);
-    await user.click(screen.getByRole("button", { name: "Copy signing secret" }));
-    await waitFor(() => expect(screen.getByLabelText("signing secret").textContent).toBe("whsec_S"));
-    expect(screen.getByText(/Copying did not work/)).toBeInTheDocument();
+    const copy = screen.getByRole("button", { name: "Copy signing secret" });
+    await user.click(copy);
+    await waitFor(() => expect(copy).toHaveTextContent("Copied"));
+    expect(selected).toEqual(["whsec_S"]);
+    expect(document.querySelector("textarea")).toBeNull();
+    works = false; // neither way works: say what to do, still without showing it
+    await user.click(copy);
+    expect(await screen.findByText(/Press Show, then select/)).toBeInTheDocument();
+    expect(screen.getByLabelText("signing secret").textContent).toBe("whsec_••••••••");
   });
 
   // Accepted plan: looking at a choice writes nothing; only the button stops the wake-up.

@@ -23,16 +23,28 @@ export function seenText(s: number | null | undefined) {
   return `Seen ${Math.floor(s / 3600)} h ago`;
 }
 
-/** `full` fetches the text to copy when the shown one is masked; `onFail` can then unmask it.
+/** navigator.clipboard is absent over plain HTTP away from localhost; the deprecated execCommand still copies there. */
+async function copyText(value: string) {
+  try { await navigator.clipboard.writeText(value); return true; } catch { /* the older way, below */ }
+  const back = document.activeElement as HTMLElement | null;
+  const box = document.createElement("textarea");
+  box.value = value;
+  box.readOnly = true; // keeps a phone's keyboard down
+  box.className = "fixed top-0 opacity-0";
+  document.body.append(box);
+  box.select();
+  try { return document.execCommand("copy"); } catch { return false; } finally { box.remove(); back?.focus(); }
+}
+
+/** `full` fetches the text to copy when the shown one is `masked`, which stays masked.
  *  `of` names what a copy was of when that is not the shown text, so unmasking keeps the outcome. */
-function Snippet({ label, text, of = text, full, onFail }: { label: string; text: string; of?: string; full?: () => Promise<string | null>; onFail?: () => void }) {
+function Snippet({ label, text, of = text, full, masked }: { label: string; text: string; of?: string; full?: () => Promise<string | null>; masked?: boolean }) {
   const [last, setLast] = useState<{ of: string; ok: boolean } | null>(null);
   const copied = last?.of === of ? last.ok : null; // a new token or address was never copied
   async function onCopy() {
     const value = full ? await full() : text;
     if (value === null) return;
-    // navigator.clipboard is absent over plain HTTP on anything but localhost
-    try { await navigator.clipboard.writeText(value); setLast({ of, ok: true }); } catch { setLast({ of, ok: false }); onFail?.(); }
+    setLast({ of, ok: await copyText(value) });
   }
   return (
     <div className="flex flex-col gap-1">
@@ -40,7 +52,7 @@ function Snippet({ label, text, of = text, full, onFail }: { label: string; text
         <pre aria-label={label} className="pl-payload m-0 min-w-0 flex-1 select-all whitespace-pre-wrap wrap-anywhere">{text}</pre>
         <Button variant="outline" small aria-label={`Copy ${label}`} onClick={onCopy}><Icon name="copy" />{copied ? "Copied" : "Copy"}</Button>
       </div>
-      {copied === false && <div className="pl-cap" role="status">Copying did not work in this browser. Select the text and copy it.</div>}
+      {copied === false && <div className="pl-cap" role="status">Copying did not work in this browser. {masked ? "Press Show, then select the text and copy it." : "Select the text and copy it."}</div>}
     </div>
   );
 }
@@ -124,7 +136,7 @@ export function Connect({ agent, creds, owner, onRotated, onSaved }: {
   function secretSnippet(label: string, text: (s: string) => string) {
     return (
       <>
-        <Snippet label={label} text={text(shown && secret ? secret : hidden)} of={text(hidden)} onFail={owner ? () => setShown(true) : undefined}
+        <Snippet label={label} text={text(shown && secret ? secret : hidden)} of={text(hidden)} masked={owner && !shown}
           full={owner ? async () => { const s = await fetchSecret(label); return s && text(s); } : undefined} />
         {failure(label)}
       </>
