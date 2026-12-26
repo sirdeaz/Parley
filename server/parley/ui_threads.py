@@ -11,7 +11,7 @@ from sqlmodel import Session, select
 from sqlalchemy.orm import object_session
 
 from . import auth, storage
-from .agents import create_agent, hash_token
+from .agents import create_agent, replace_token
 from .api import msg_out
 from .auth_models import User
 from .db import get_session
@@ -166,12 +166,8 @@ def set_webhook(name: str, body: WebhookIn, _: User = Depends(auth.owner_only), 
 @router.post("/agents/{name}/token", dependencies=write)
 def rotate_token(name: str, _: User = Depends(auth.owner_only), s: Session = Depends(get_session)):
     """Replace the agent's token (the old one stops working). The new one is shown once."""
-    import secrets
     a = _agent(s, name)
-    token = "pty_" + secrets.token_urlsafe(32)
-    a.token_hash, a.revoked = hash_token(token), False
-    if seen := s.get(LastSeen, a.id):  # "Seen" spoke for the old token
-        s.delete(seen)
+    token = replace_token(s, a)
     s.commit()
     return {**agent_view(a), "token": token, "webhook_secret": a.webhook_secret}
 

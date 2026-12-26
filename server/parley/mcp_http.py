@@ -11,6 +11,7 @@ import threading
 
 from fastapi import BackgroundTasks, HTTPException
 from mcp.server.transport_security import TransportSecuritySettings
+from starlette.concurrency import run_in_threadpool
 from sqlmodel import Session, select
 
 from . import api
@@ -92,7 +93,7 @@ class Gate:
             await send({"type": "http.response.start", "status": 401, "headers": [
                 (b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())]})
             return await send({"type": "http.response.body", "body": body})
-        mark_seen(agent_id)
+        await run_in_threadpool(mark_seen, agent_id)  # it can wait on the database lock
         CALLER.set(name)
         await self.inner(scope, receive, send)
 

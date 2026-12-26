@@ -1,11 +1,14 @@
+import sqlite3
+
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from sqlmodel import Session
+from sqlmodel import Session, select
 
-from parley import auth, db
+from parley import auth, cli, db
 from parley.agents import create_agent
 from parley.auth_models import SetupCode
+from parley.models import LastSeen
 from parley import delivery
 
 H = {"X-Parley-CSRF": "1"}
@@ -155,8 +158,31 @@ def test_agent_shows_when_it_was_last_seen(env):
 
     assert seen() is None
     assert agent.get("/api/agent/inbox", headers=toks["hermes"]).status_code == 200
-    assert agent.get("/api/agent/inbox", headers=toks["hermes"]).status_code == 200  # the second call updates the row
+    with Session(db.get_engine()) as s:  # the agent goes quiet for an hour, then calls again
+        s.exec(select(LastSeen)).one().at -= 3600
+        s.commit()
+    assert seen() >= 3600
+    assert agent.get("/api/agent/inbox", headers=toks["hermes"]).status_code == 200
     db.reset_engine()  # a restarted broker keeps only what is in the database
     assert seen() < 5
     assert ui.post("/api/ui/agents/hermes/token", headers=H).status_code == 200
     assert seen() is None
+
+
+def test_connect_hermes_again_clears_seen(env, capsys):
+    """Accepted plan: replacing a token clears "Seen", from the command line too."""
+    ui, agent, toks = env
+    assert agent.get("/api/agent/inbox", headers=toks["hermes"]).status_code == 200
+    cli.main(["connect-hermes", "--parley-url", "https://parley.example"])
+    assert next(a for a in ui.get("/api/ui/agents").json() if a["name"] == "hermes")["last_seen_seconds"] is None
+
+
+def test_agent_call_succeeds_while_seen_cannot_be_written(env):
+    """Review of the remembered "Seen": a locked database must not fail an agent's call."""
+    ui, agent, toks = env
+    lock = sqlite3.connect(db.get_engine().url.database)
+    lock.execute("BEGIN IMMEDIATE")  # another writer holds the database
+    try:
+        assert agent.get("/api/agent/inbox", headers=toks["hermes"]).status_code == 200
+    finally:
+        lock.close()

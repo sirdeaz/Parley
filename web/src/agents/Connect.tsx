@@ -23,22 +23,24 @@ export function seenText(s: number | null | undefined) {
   return `Seen ${Math.floor(s / 3600)} h ago`;
 }
 
-/** `full` fetches the text to copy when the shown one is masked; `onFail` can then unmask it. */
-function Snippet({ label, text, full, onFail }: { label: string; text: string; full?: () => Promise<string | null>; onFail?: () => void }) {
-  const [state, setState] = useState<"idle" | "done" | "failed">("idle");
+/** `full` fetches the text to copy when the shown one is masked; `onFail` can then unmask it.
+ *  `of` names what a copy was of when that is not the shown text, so unmasking keeps the outcome. */
+function Snippet({ label, text, of = text, full, onFail }: { label: string; text: string; of?: string; full?: () => Promise<string | null>; onFail?: () => void }) {
+  const [last, setLast] = useState<{ of: string; ok: boolean } | null>(null);
+  const copied = last?.of === of ? last.ok : null; // a new token or address was never copied
   async function onCopy() {
     const value = full ? await full() : text;
     if (value === null) return;
     // navigator.clipboard is absent over plain HTTP on anything but localhost
-    try { await navigator.clipboard.writeText(value); setState("done"); } catch { setState("failed"); onFail?.(); }
+    try { await navigator.clipboard.writeText(value); setLast({ of, ok: true }); } catch { setLast({ of, ok: false }); onFail?.(); }
   }
   return (
     <div className="flex flex-col gap-1">
       <div className="flex items-start gap-2">
         <pre aria-label={label} className="pl-payload m-0 min-w-0 flex-1 select-all whitespace-pre-wrap wrap-anywhere">{text}</pre>
-        <Button variant="outline" small aria-label={`Copy ${label}`} onClick={onCopy}><Icon name="copy" />{state === "done" ? "Copied" : "Copy"}</Button>
+        <Button variant="outline" small aria-label={`Copy ${label}`} onClick={onCopy}><Icon name="copy" />{copied ? "Copied" : "Copy"}</Button>
       </div>
-      {state === "failed" && <div className="pl-cap" role="status">Copying did not work in this browser. Select the text and copy it.</div>}
+      {copied === false && <div className="pl-cap" role="status">Copying did not work in this browser. Select the text and copy it.</div>}
     </div>
   );
 }
@@ -84,8 +86,8 @@ export function Connect({ agent, creds, owner, onRotated, onSaved }: {
   const [secret, setSecret] = useState<string | null>(creds?.webhook_secret ?? null);
   const [shown, setShown] = useState(false);
   const [confirm, setConfirm] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState("");
+  const [err, setErr] = useState<{ at: string; text: string } | null>(null);
 
   useEffect(() => {
     const t = setInterval(async () => {
@@ -98,15 +100,17 @@ export function Connect({ agent, creds, owner, onRotated, onSaved }: {
   const token = creds?.token ?? "YOUR_TOKEN";
   const hidden = owner ? "whsec_••••••••" : "YOUR_SIGNING_SECRET";
 
-  async function run(fn: () => Promise<void>) {
-    setBusy(true); setErr("");
-    try { await fn(); } catch (x) { setErr(x instanceof ApiError ? x.message : "Could not reach the server."); }
-    setBusy(false);
+  // `at` names the control pressed: its error shows beside it, on a screen too long for one place
+  async function run(at: string, fn: () => Promise<void>) {
+    setBusy(at); setErr(null);
+    try { await fn(); } catch (x) { setErr({ at, text: x instanceof ApiError ? x.message : "Could not reach the server." }); }
+    setBusy("");
   }
-  async function fetchSecret() {
+  const failure = (at: string) => err?.at === at && <Alert>{err.text}</Alert>;
+  async function fetchSecret(at: string) {
     if (secret) return secret;
     let value: string | null = null;
-    await run(async () => {
+    await run(at, async () => {
       value = (await api<{ webhook_secret: string }>(`/agents/${agent.name}/secret`)).webhook_secret;
       setSecret(value);
     });
@@ -114,13 +118,16 @@ export function Connect({ agent, creds, owner, onRotated, onSaved }: {
   }
   async function toggleSecret() {
     if (shown) setShown(false);
-    else if (await fetchSecret()) setShown(true);
+    else if (await fetchSecret("show")) setShown(true);
   }
   /** A snippet with the signing secret in it: masked until Show, fetched only for Show or Copy. */
   function secretSnippet(label: string, text: (s: string) => string) {
     return (
-      <Snippet label={label} text={text(shown && secret ? secret : hidden)} onFail={owner ? () => setShown(true) : undefined}
-        full={owner ? async () => { const s = await fetchSecret(); return s && text(s); } : undefined} />
+      <>
+        <Snippet label={label} text={text(shown && secret ? secret : hidden)} of={text(hidden)} onFail={owner ? () => setShown(true) : undefined}
+          full={owner ? async () => { const s = await fetchSecret(label); return s && text(s); } : undefined} />
+        {failure(label)}
+      </>
     );
   }
 
@@ -129,13 +136,13 @@ export function Connect({ agent, creds, owner, onRotated, onSaved }: {
     setStored(value.trim() || null);
     onSaved?.();
   };
-  const saveAndTest = () => run(async () => {
+  const saveAndTest = () => run("test", async () => {
     setResult(null);
     await saveUrl(url);
     setResult(await api<TestResult>(`/agents/${agent.name}/test`, { method: "POST" }));
   });
-  const useInbox = () => run(async () => { await saveUrl(""); setUrl(""); setResult(null); });
-  const replaceToken = () => run(async () => {
+  const useInbox = () => run("inbox", async () => { await saveUrl(""); setUrl(""); setResult(null); });
+  const replaceToken = () => run("replace", async () => {
     const r = await api<Creds>(`/agents/${agent.name}/token`, { method: "POST" });
     setConfirm(false); setSeen(null); setSecret(r.webhook_secret);
     onRotated?.(r);
@@ -144,15 +151,17 @@ export function Connect({ agent, creds, owner, onRotated, onSaved }: {
   const replaceLabel = agent.revoked ? "Make a new token" : "Replace token";
   const wakeState = !stored ? "off, the agent checks its inbox" : !result ? "not tested" : result.ok ? "test delivered" : "last test failed";
   const secretToggle = owner && (
-    <div className="flex items-center justify-between gap-2">
-      <span className="pl-cap">Signing secret</span>
-      <Button variant="outline" small onClick={toggleSecret}>{shown ? "Hide" : "Show"}</Button>
-    </div>
+    <>
+      <div className="flex items-center justify-between gap-2">
+        <span className="pl-cap">Signing secret</span>
+        <Button variant="outline" small onClick={toggleSecret}>{shown ? "Hide" : "Show"}</Button>
+      </div>
+      {failure("show")}
+    </>
   );
 
   return (
     <div className="flex flex-col gap-5 px-4">
-      {err && <Alert>{err}</Alert>}
       <div className="pl-card flex flex-col gap-2 px-3 py-2.5" role="status">
         <div className="flex items-center gap-2">
           <span className={`pl-chip pl-chip-sm pl-chip-${seen != null ? "done" : "waiting"}`}><span className="pl-dot" aria-hidden />{seenText(seen)}</span>
@@ -170,9 +179,10 @@ export function Connect({ agent, creds, owner, onRotated, onSaved }: {
           <div className="pl-secret flex flex-col gap-2.5" role="alertdialog" aria-label="Confirm">
             <div className="pl-h">{agent.revoked ? `Make a new token for ${agent.name}?` : `Replace ${agent.name}'s token?`}</div>
             <div className="text-body-sm">{agent.revoked ? "It is revoked. A new token lets it connect again." : "The token in use stops working at once."}</div>
+            {failure("replace")}
             <div className="flex gap-2">
               <Button variant="outline" className="flex-1" onClick={() => setConfirm(false)}>Cancel</Button>
-              <Button className="flex-1" disabled={busy} onClick={replaceToken}>{replaceLabel}</Button>
+              <Button className="flex-1" disabled={!!busy} onClick={replaceToken}>{replaceLabel}</Button>
             </div>
           </div>
         ) : (
@@ -217,13 +227,14 @@ export function Connect({ agent, creds, owner, onRotated, onSaved }: {
           stored ? (
             <>
               <Note>Parley still calls <span className="font-mono wrap-anywhere">{stored}</span> until {owner ? "you save this choice" : "the owner changes it"}.</Note>
-              {owner && <Button variant="outline" disabled={busy} onClick={useInbox}>Save: stop calling it</Button>}
+              {owner && <Button variant="outline" disabled={!!busy} onClick={useInbox}>Save: stop calling it</Button>}
+              {failure("inbox")}
             </>
           ) : <Note>Nothing to set up. The agent reads its inbox when it runs. Parley never starts it.</Note>
         ) : (
           <>
             <Field id="cn-wake" label="Webhook address, as Parley reaches it" type="url" className="font-mono text-xs" placeholder="http://agent.example:9000"
-              readOnly={!owner} value={url} onChange={(e) => { setUrl(e.target.value); setResult(null); }} />
+              readOnly={!owner} value={url} onChange={(e) => { setUrl(e.target.value); setResult(null); setErr(null); }} />
             <Choice label="What listens there" value={listener} onChange={setListener} options={[["own", "Its own endpoint"], ["receiver", "Parley's receiver runs a command"]]} />
             {listener === "own" ? (
               <>
@@ -257,7 +268,8 @@ export function Connect({ agent, creds, owner, onRotated, onSaved }: {
           <Note>Only the owner can save and test the wake-up.</Note>
         ) : (
           <>
-            <Button onClick={saveAndTest} disabled={busy || !url.trim()}>{busy ? "Testing…" : "Save and test wake-up"}</Button>
+            <Button onClick={saveAndTest} disabled={!!busy || !url.trim()}>{busy === "test" ? "Testing…" : "Save and test wake-up"}</Button>
+            {failure("test")}
             {!url.trim() && <div className="pl-cap">Enter the webhook address first.</div>}
             {result && (result.ok
               ? <div role="status" className="rounded-md border border-status-done bg-status-done-soft px-3 py-2.5 text-body-sm"><b>Wake-up delivered</b> (HTTP {result.status}). Parley reached the agent and the signature was accepted.</div>

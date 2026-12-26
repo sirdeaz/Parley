@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Agent } from "../api";
@@ -15,7 +15,7 @@ function mock(handlers: Record<string, unknown> = {}) {
     calls.push({ url, method, body: init.body ? JSON.parse(String(init.body)) : undefined });
     const key = `${method} ${url}`;
     const body = key in handlers ? handlers[key] : method === "GET" && url === "/api/ui/agents" ? [bosun] : {};
-    return new Response(JSON.stringify(body), { status: 201 });
+    return body instanceof Response ? body.clone() : new Response(JSON.stringify(body), { status: 201 });
   }));
   return calls;
 }
@@ -90,15 +90,30 @@ describe("Agents", () => {
   // Accepted plan: one click must not replace a token, and the chosen options stay across a replace.
   it("replaces a token only after a confirm, keeping the chosen options", async () => {
     const calls = mock({ "POST /api/ui/agents/bosun/token": { ...bosun, token: "pty_NEW", webhook_secret: "whsec_S" } });
+    const user = userEvent.setup();
+    render(<Agents me={owner} />);
+    await user.click(await screen.findByText("bosun"));
+    await user.click(screen.getByRole("tab", { name: "Connect" }));
+    expect(screen.getByLabelText("auth header").textContent).toBe("Authorization: Bearer YOUR_TOKEN");
+    await user.click(screen.getByRole("button", { name: "Plain HTTP API" }));
+    const copy = screen.getByRole("button", { name: "Copy HTTP API calls" });
+    await user.click(copy);
+    await waitFor(() => expect(copy).toHaveTextContent("Copied"));
+    await user.click(screen.getByRole("button", { name: "Replace token…" }));
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+    await user.click(screen.getByRole("button", { name: "Replace token" }));
+    await waitFor(() => expect(screen.getByLabelText("HTTP API calls").textContent).toContain("Bearer pty_NEW"));
+    expect(screen.getByRole("button", { name: "Copy HTTP API calls" })).not.toHaveTextContent("Copied"); // the clipboard holds the dead token
+  });
+
+  // Clean screen: what a press could not do is said where it was pressed.
+  it("says why a save failed beside the Save and test button", async () => {
+    mock({ "PUT /api/ui/agents/bosun/webhook": new Response(JSON.stringify({ detail: "Webhook URL must start with http:// or https://" }), { status: 422 }) });
     render(<Agents me={owner} />);
     await userEvent.click(await screen.findByText("bosun"));
     await userEvent.click(screen.getByRole("tab", { name: "Connect" }));
-    expect(screen.getByLabelText("auth header").textContent).toBe("Authorization: Bearer YOUR_TOKEN");
-    await userEvent.click(screen.getByRole("button", { name: "Plain HTTP API" }));
-    await userEvent.click(screen.getByRole("button", { name: "Replace token…" }));
-    expect(calls.some((c) => c.method === "POST")).toBe(false);
-    await userEvent.click(screen.getByRole("button", { name: "Replace token" }));
-    await waitFor(() => expect(screen.getByLabelText("HTTP API calls").textContent).toContain("Bearer pty_NEW"));
+    await userEvent.click(screen.getByRole("button", { name: "Save and test wake-up" }));
+    expect(await within(screen.getByRole("region", { name: "Check it" })).findByRole("alert")).toHaveTextContent("must start with http://");
   });
 
   // Accepted plan: the signing secret is fetched and shown only on Show or Copy.

@@ -1,5 +1,4 @@
 import argparse
-import secrets
 import shlex
 import subprocess
 
@@ -8,7 +7,7 @@ from sqlmodel import Session, select
 from . import auth
 from .auth_models import User
 
-from .agents import create_agent, hash_token
+from .agents import create_agent, replace_token
 from .models import Agent
 from .db import get_engine
 
@@ -39,8 +38,8 @@ def connect_hermes(a):
         agent = s.exec(select(Agent).where(Agent.name == a.name)).first()
         wake_url = f"{a.hermes_url.rstrip('/')}/webhooks/{a.route}"
         if agent:  # re-run: rotate the token, keep the secret, point at the (maybe new) URL
-            token = "pty_" + secrets.token_urlsafe(32)
-            agent.token_hash, agent.webhook_url, agent.revoked = hash_token(token), wake_url, False
+            token = replace_token(s, agent)
+            agent.webhook_url = wake_url
             s.add(agent)
             s.commit()
         else:
