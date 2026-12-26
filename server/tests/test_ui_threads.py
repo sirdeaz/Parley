@@ -116,3 +116,38 @@ def test_deliveries_kinds_and_pull_only_agents_are_not_queued(env):
         s.get(Message, quiet["id"]).last_error = "ConnectError: refused"
         s.commit()
     assert [x["kind"] for x in ui.get("/api/ui/deliveries").json()] == ["retrying"]
+
+
+def test_connection_test_reports_what_happened(env, monkeypatch):
+    ui, agent, toks = env
+    assert ui.post("/api/ui/agents/hermes/test", headers=H).status_code == 422  # no webhook yet
+    ui.put("/api/ui/agents/hermes/webhook", headers=H, json={"webhook_url": "http://h.example:8644/webhooks/parley"})
+    seen = {}
+
+    def fake(url, content, timeout, headers):
+        seen.update(url=url, headers=headers)
+        return httpx.Response(seen.get("code", 202), request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx, "post", fake)
+    r = ui.post("/api/ui/agents/hermes/test", headers=H).json()
+    assert r["ok"] and r["status"] == 202
+    assert seen["headers"]["X-Webhook-Signature-V2"] == seen["headers"]["X-Parley-Signature"][7:]
+    seen["code"] = 401
+    r = ui.post("/api/ui/agents/hermes/test", headers=H).json()
+    assert not r["ok"] and "secret" in r["hint"]
+
+    def refuse(*a, **k):
+        raise httpx.ConnectError("refused")
+
+    monkeypatch.setattr(httpx, "post", refuse)
+    r = ui.post("/api/ui/agents/hermes/test", headers=H).json()
+    assert not r["ok"] and "published" in r["hint"]
+
+
+def test_agent_shows_when_it_was_last_seen(env):
+    ui, agent, toks = env
+    from parley.agents import SEEN
+    SEEN.pop("hermes", None)
+    assert next(a for a in ui.get("/api/ui/agents").json() if a["name"] == "hermes")["last_seen_seconds"] is None
+    assert agent.get("/api/agent/inbox", headers=toks["hermes"]).status_code == 200
+    assert next(a for a in ui.get("/api/ui/agents").json() if a["name"] == "hermes")["last_seen_seconds"] < 5

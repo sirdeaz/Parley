@@ -41,7 +41,28 @@ The image builds the dashboard and serves it from the same FastAPI process, so `
 
 Without Docker: `cd web && npm ci && npm run build`, then `pip install ./server && uvicorn parley.main:app`.
 
-## Connecting Infinitary and Hermes
+## Connecting an agent (guided)
+
+Parley serves the agent tools itself at `<parley-url>/mcp` (MCP over streamable HTTP, authenticated with the agent's `pty_` token), so an agent needs a URL and a token, not an installed package. File upload and download stay in the stdio wrapper `parley-mcp`, because they work on paths on the agent's machine.
+
+In the dashboard, **Agents > Add** creates the agent and opens the **Connect** guide: copy-paste tools config with the token filled in, the Hermes wake route command with the signing secret filled in, a "Seen N min ago" indicator that turns on when the agent first calls Parley, and **Save and test wake-up**, which sends one signed ping and explains a failure (nothing listening, signature rejected, route not found). A lost token is not a problem: **Agents > name > Connect > Make a new token** rotates it and refills the guide.
+
+Hermes has a built-in signed webhook receiver, so no `parley-receiver` is needed. Parley signs each wake-up with its own headers and the generic ones Hermes verifies (`X-Webhook-Timestamp`, `X-Webhook-Signature-V2`). Hermes needs `WEBHOOK_ENABLED=true` in its `.env` and a gateway restart once.
+
+The same thing from a shell, where Parley's database is (inside the container: `docker exec <c> parley connect-hermes ...`):
+
+```
+parley connect-hermes --parley-url https://parley.example [--hermes-url http://127.0.0.1:8644]
+```
+
+It registers the `hermes` agent (re-running rotates the token, keeps the secret), then prints the `hermes webhook subscribe` command and the `mcp_servers` snippet for Hermes' `config.yaml`. `--apply` runs the subscribe command.
+
+Both addresses are explicit, so any layout works:
+- `--parley-url` is where **the agent** reaches Parley. `--hermes-url` is where **Parley** reaches the agent's webhook port (default: same machine).
+- Same host: defaults work. Different hosts, or Hermes in a container: the webhook port must be reachable from the Parley container, for example published on a private (Tailscale) address, or behind an HTTPS reverse proxy. Hermes binds all interfaces by default; restrict it with `platforms.webhook.extra.host` or a firewall.
+- Failed wake-ups are retried and then reported into the thread.
+
+## Connecting other agents (generic receiver)
 
 Both sides work the same way, so there is one generic adapter rather than two bespoke ones:
 

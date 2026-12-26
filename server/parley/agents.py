@@ -1,11 +1,19 @@
 import hashlib
 import secrets
+import time
 
 from fastapi import Depends, Header, HTTPException
 from sqlmodel import Session, select
 
 from .db import get_session
 from .models import Agent
+
+
+SEEN: dict[str, float] = {}  # agent name -> last time its token was used (since the broker started)
+
+
+def mark_seen(name: str) -> None:
+    SEEN[name] = time.time()
 
 
 def hash_token(token: str) -> str:
@@ -31,4 +39,5 @@ def current_agent(
     agent = session.exec(select(Agent).where(Agent.token_hash == hash_token(token))).first()
     if not agent or agent.revoked:
         raise HTTPException(401, "Invalid agent token")
+    mark_seen(agent.name)
     return agent

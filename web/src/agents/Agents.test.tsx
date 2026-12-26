@@ -66,4 +66,32 @@ describe("Agents", () => {
     await userEvent.click(screen.getByRole("button", { name: "Revoke agent" }));
     await waitFor(() => expect(calls.some((c) => c.url === "/api/ui/agents/bosun/revoke")).toBe(true));
   });
+
+  it("walks through connecting Hermes: snippets carry the token, test reports the result", async () => {
+    const calls = mock({
+      "POST /api/ui/agents": { ...bosun, name: "hermes", webhook_url: null, token: "pty_SECRET", webhook_secret: "whsec_SIGN" },
+      "POST /api/ui/agents/hermes/test": { ok: false, status: null, error: "Could not connect: refused", hint: "Nothing is listening at that address." },
+    });
+    render(<Agents me={owner} />);
+    await userEvent.click(await screen.findByRole("button", { name: /Add/ }));
+    await userEvent.type(screen.getByLabelText("Name"), "hermes");
+    await userEvent.click(screen.getByRole("button", { name: "Create agent" }));
+    const cfg = await screen.findByLabelText("Tools config");
+    expect(cfg.textContent).toContain(`${window.location.origin}/mcp`);
+    expect(cfg.textContent).toContain("Bearer pty_SECRET");
+    expect(screen.getByLabelText("Wake route command").textContent).toContain("--secret 'whsec_SIGN'");
+    await userEvent.click(screen.getByRole("button", { name: "Save and test wake-up" }));
+    expect(await screen.findByText(/Nothing is listening/)).toBeInTheDocument();
+    expect(calls.find((c) => c.method === "PUT")?.url).toBe("/api/ui/agents/hermes/webhook");
+    expect(calls.find((c) => c.method === "PUT")?.body).toEqual({ webhook_url: "http://127.0.0.1:8644/webhooks/parley" });
+  });
+
+  it("offers a fresh token when the old one is lost", async () => {
+    mock({ "POST /api/ui/agents/bosun/token": { ...bosun, token: "pty_NEW", webhook_secret: "whsec_S" } });
+    render(<Agents me={owner} />);
+    await userEvent.click(await screen.findByText("bosun"));
+    await userEvent.click(screen.getByRole("tab", { name: "Connect" }));
+    await userEvent.click(screen.getByRole("button", { name: /Make a new token/ }));
+    expect((await screen.findByLabelText("Tools config")).textContent).toContain("pty_NEW");
+  });
 });

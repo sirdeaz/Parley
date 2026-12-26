@@ -34,7 +34,9 @@ def call(server, name, **args):
     """Tool result as plain data (a list result arrives as one JSON text block per item)."""
     out = asyncio.run(server.call_tool(name, args))
     items = [json.loads(c.text) for c in out.content]
-    return items if name == "read_inbox" else items[0]
+    if name == "read_inbox":
+        return items[0] if len(items) == 1 and isinstance(items[0], list) else items
+    return items[0]
 
 
 def test_lists_agent_tools_only(tools):

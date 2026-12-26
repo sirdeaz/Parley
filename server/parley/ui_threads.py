@@ -1,18 +1,20 @@
 """Dashboard API: threads, attachments, delivery failures, agent management."""
 import json
 import re
+import time
 
+import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlmodel import Session, select
 
 from . import auth, storage
-from .agents import create_agent, hash_token
+from .agents import SEEN, create_agent, hash_token
 from .api import msg_out
 from .auth_models import User
 from .db import get_session
-from .delivery import deliver
+from .delivery import deliver, signed_headers
 from .models import Agent, Attachment, Event, Message, Thread, now
 
 router = APIRouter(prefix="/api/ui", tags=["dashboard"])
@@ -113,8 +115,10 @@ NAME = re.compile(r"^[a-z][a-z0-9_-]{1,31}$")
 
 
 def agent_view(a: Agent) -> dict:
+    seen = SEEN.get(a.name)
     return {"name": a.name, "webhook_url": a.webhook_url, "revoked": a.revoked,
-            "approval_mode": a.approval_mode, "approval_rules": a.approval_rules}
+            "approval_mode": a.approval_mode, "approval_rules": a.approval_rules,
+            "last_seen_seconds": None if seen is None else max(0, int(time.time() - seen))}
 
 
 def clean_url(url: str | None) -> str | None:
@@ -166,7 +170,7 @@ def rotate_token(name: str, _: User = Depends(auth.owner_only), s: Session = Dep
     token = "pty_" + secrets.token_urlsafe(32)
     a.token_hash, a.revoked = hash_token(token), False
     s.commit()
-    return {**agent_view(a), "token": token}
+    return {**agent_view(a), "token": token, "webhook_secret": a.webhook_secret}
 
 
 @router.post("/agents/{name}/revoke", dependencies=write)
@@ -181,3 +185,34 @@ def revoke(name: str, _: User = Depends(auth.owner_only), s: Session = Depends(g
 def webhook_secret(name: str, _: User = Depends(auth.owner_only), s: Session = Depends(get_session)):
     """The signing secret the receiver needs to verify webhooks."""
     return {"webhook_secret": _agent(s, name).webhook_secret}
+
+
+HINTS = {
+    "refused": "Nothing is listening at that address. Check the host and port, that the port is published, and that Parley can reach that machine.",
+    "timeout": "No answer in time. A firewall or the wrong address is the usual cause.",
+    "401": "The agent rejected the signature. The signing secret in the agent's webhook route must be this agent's secret.",
+    "403": "The agent rejected the signature. The signing secret in the agent's webhook route must be this agent's secret.",
+    "404": "The agent answered but has no route at that path. Check the route name in the URL.",
+}
+
+
+@router.post("/agents/{name}/test", dependencies=write)
+def test_webhook(name: str, _: User = Depends(auth.owner_only), s: Session = Depends(get_session)):
+    """Send one signed ping to the agent's webhook now and say plainly what happened."""
+    a = _agent(s, name)
+    if not a.webhook_url:
+        raise HTTPException(422, "Set a webhook URL first (agents without one read their inbox instead).")
+    body = json.dumps({"id": "msg_test", "thread_id": "thr_test", "parent_id": None, "from": "parley", "to": a.name,
+                       "intent": "parley.test", "payload": {"note": "Connection test from Parley. Nothing to do."}}).encode()
+    try:
+        r = httpx.post(a.webhook_url, content=body, timeout=8, headers=signed_headers(a.webhook_secret, body))
+    except httpx.ConnectError as e:
+        return {"ok": False, "status": None, "error": f"Could not connect: {e}"[:300], "hint": HINTS["refused"]}
+    except httpx.TimeoutException:
+        return {"ok": False, "status": None, "error": "Timed out", "hint": HINTS["timeout"]}
+    except httpx.HTTPError as e:
+        return {"ok": False, "status": None, "error": f"{type(e).__name__}: {e}"[:300], "hint": None}
+    if r.is_success:
+        return {"ok": True, "status": r.status_code, "error": None, "hint": None}
+    return {"ok": False, "status": r.status_code, "error": f"HTTP {r.status_code}",
+            "hint": HINTS.get(str(r.status_code))}

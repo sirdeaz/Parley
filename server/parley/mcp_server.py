@@ -56,7 +56,7 @@ class Broker:
         return {"saved_to": dest, "size": len(r.content)}
 
 
-def build(broker: Broker) -> MCPServer:
+def build(broker, files: bool = True) -> MCPServer:
     mcp = MCPServer("parley", instructions=(
         "Parley is a broker between agents. Send a request with send_message, check read_inbox for "
         "messages addressed to you, and call ack_message once you have taken one on. A request may be held "
@@ -89,15 +89,16 @@ def build(broker: Broker) -> MCPServer:
         """Mark a thread you take part in as "done", or reopen it with "open"."""
         return broker.set_status(thread_id, status)
 
-    @mcp.tool()
-    def upload_attachment(path: str) -> dict:
-        """Upload a local file; pass the returned id in send_message's `attachments`."""
-        return broker.upload(path)
+    if files:
+        @mcp.tool()
+        def upload_attachment(path: str) -> dict:
+            """Upload a local file; pass the returned id in send_message's `attachments`."""
+            return broker.upload(path)
 
-    @mcp.tool()
-    def download_attachment(attachment_id: str, save_to: str) -> dict:
-        """Download an attachment of a message you can read to a local path."""
-        return broker.download(attachment_id, save_to)
+        @mcp.tool()
+        def download_attachment(attachment_id: str, save_to: str) -> dict:
+            """Download an attachment of a message you can read to a local path."""
+            return broker.download(attachment_id, save_to)
 
     return mcp
 

@@ -38,6 +38,14 @@ def verify(secret: str, timestamp: str, body: bytes, signature: str, tolerance: 
     return hmac.compare_digest(sign(secret, timestamp, body), signature)
 
 
+def signed_headers(secret: str, body: bytes, ts: str | None = None) -> dict:
+    ts = ts or str(int(time.time()))
+    mac = sign(secret, ts, body)
+    return {"Content-Type": "application/json", "X-Parley-Timestamp": ts, "X-Parley-Signature": mac,
+            # same MAC under the generic names Hermes (and others) verify
+            "X-Webhook-Timestamp": ts, "X-Webhook-Signature-V2": mac[len("sha256="):]}
+
+
 def _payload(m: Message) -> dict:
     return {"id": m.id, "thread_id": m.thread_id, "parent_id": m.parent_id, "from": m.sender,
             "to": m.recipient, "intent": m.intent, "payload": m.payload}
@@ -64,9 +72,7 @@ def deliver(message_id: str, client: httpx.Client | None = None) -> None:
             for attempt in range(1, n_retries + 2):
                 ts = str(int(time.time()))
                 try:
-                    r = client.post(agent.webhook_url, content=body, headers={
-                        "Content-Type": "application/json", "X-Parley-Timestamp": ts,
-                        "X-Parley-Signature": sign(agent.webhook_secret, ts, body)})
+                    r = client.post(agent.webhook_url, content=body, headers=signed_headers(agent.webhook_secret, body, ts))
                     r.raise_for_status()
                     m.attempts, m.last_error, m.delivered_at = attempt, None, now()
                     _log(s, "delivery.ok", m, attempt=attempt)
