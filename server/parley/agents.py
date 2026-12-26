@@ -3,17 +3,19 @@ import secrets
 import time
 
 from fastapi import Depends, Header, HTTPException
+from sqlalchemy.dialects.sqlite import insert
 from sqlmodel import Session, select
 
-from .db import get_session
-from .models import Agent
+from .db import get_engine, get_session
+from .models import Agent, LastSeen
 
 
-SEEN: dict[str, float] = {}  # agent name -> last time its token was used (since the broker started)
-
-
-def mark_seen(name: str) -> None:
-    SEEN[name] = time.time()
+def mark_seen(agent_id: str) -> None:
+    # one statement: an agent's first two calls can arrive together
+    row = insert(LastSeen).values(agent_id=agent_id, at=time.time())
+    with Session(get_engine()) as s:
+        s.exec(row.on_conflict_do_update(index_elements=["agent_id"], set_={"at": row.excluded.at}))
+        s.commit()
 
 
 def hash_token(token: str) -> str:
@@ -39,5 +41,5 @@ def current_agent(
     agent = session.exec(select(Agent).where(Agent.token_hash == hash_token(token))).first()
     if not agent or agent.revoked:
         raise HTTPException(401, "Invalid agent token")
-    mark_seen(agent.name)
+    mark_seen(agent.id)
     return agent

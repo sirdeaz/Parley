@@ -207,7 +207,7 @@ function Detail({ agent, owner, reload, onBack }: { agent: Agent; owner: boolean
         ))}
       </div>
       {tab === "conn" ? <Connection agent={agent} owner={owner} reload={reload} />
-        : tab === "setup" ? <Connect key={creds?.token ?? "none"} agent={agent} creds={creds} owner={owner} onRotated={setCreds} />
+        : tab === "setup" ? <Connect agent={agent} creds={creds} owner={owner} onRotated={(c) => { setCreds(c); reload(); }} onSaved={reload} />
         : <Approvals key={agent.name} agent={agent} reload={reload} />}
     </div>
   );

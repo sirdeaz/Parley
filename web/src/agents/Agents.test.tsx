@@ -67,31 +67,75 @@ describe("Agents", () => {
     await waitFor(() => expect(calls.some((c) => c.url === "/api/ui/agents/bosun/revoke")).toBe(true));
   });
 
-  it("walks through connecting Hermes: snippets carry the token, test reports the result", async () => {
+  // Ask: the Connect screen is not generic enough; accepted design: three steps, no agent type to pick.
+  it("gives a new agent the same three steps, and saves the webhook address exactly as typed", async () => {
     const calls = mock({
-      "POST /api/ui/agents": { ...bosun, name: "hermes", webhook_url: null, token: "pty_SECRET", webhook_secret: "whsec_SIGN" },
-      "POST /api/ui/agents/hermes/test": { ok: false, status: null, error: "Could not connect: refused", hint: "Nothing is listening at that address." },
+      "POST /api/ui/agents": { ...bosun, name: "purser", webhook_url: null, token: "pty_SECRET", webhook_secret: "whsec_SIGN" },
+      "POST /api/ui/agents/purser/test": { ok: false, status: null, error: "Could not connect: refused", hint: "Nothing is listening at that address." },
     });
     render(<Agents me={owner} />);
     await userEvent.click(await screen.findByRole("button", { name: /Add/ }));
-    await userEvent.type(screen.getByLabelText("Name"), "hermes");
+    await userEvent.type(screen.getByLabelText("Name"), "purser");
     await userEvent.click(screen.getByRole("button", { name: "Create agent" }));
-    const cfg = await screen.findByLabelText("Tools config");
-    expect(cfg.textContent).toContain(`${window.location.origin}/mcp`);
-    expect(cfg.textContent).toContain("Bearer pty_SECRET");
-    expect(screen.getByLabelText("Wake route command").textContent).toContain("--secret 'whsec_SIGN'");
+    expect(screen.queryByRole("tab")).not.toBeInTheDocument();
+    expect((await screen.findByLabelText("auth header")).textContent).toBe("Authorization: Bearer pty_SECRET");
+    expect(screen.getByLabelText("MCP address").textContent).toBe(`${window.location.origin}/mcp`);
+    await userEvent.click(screen.getByRole("button", { name: "Parley calls it" }));
+    await userEvent.type(screen.getByLabelText("Webhook address, as Parley reaches it"), "http://10.0.0.7:8644/hook");
     await userEvent.click(screen.getByRole("button", { name: "Save and test wake-up" }));
     expect(await screen.findByText(/Nothing is listening/)).toBeInTheDocument();
-    expect(calls.find((c) => c.method === "PUT")?.url).toBe("/api/ui/agents/hermes/webhook");
-    expect(calls.find((c) => c.method === "PUT")?.body).toEqual({ webhook_url: "http://127.0.0.1:8644/webhooks/parley" });
+    expect(calls.find((c) => c.method === "PUT")).toMatchObject({ url: "/api/ui/agents/purser/webhook", body: { webhook_url: "http://10.0.0.7:8644/hook" } });
   });
 
-  it("offers a fresh token when the old one is lost", async () => {
-    mock({ "POST /api/ui/agents/bosun/token": { ...bosun, token: "pty_NEW", webhook_secret: "whsec_S" } });
+  // Accepted plan: one click must not replace a token, and the chosen options stay across a replace.
+  it("replaces a token only after a confirm, keeping the chosen options", async () => {
+    const calls = mock({ "POST /api/ui/agents/bosun/token": { ...bosun, token: "pty_NEW", webhook_secret: "whsec_S" } });
     render(<Agents me={owner} />);
     await userEvent.click(await screen.findByText("bosun"));
     await userEvent.click(screen.getByRole("tab", { name: "Connect" }));
-    await userEvent.click(screen.getByRole("button", { name: /Make a new token/ }));
-    expect((await screen.findByLabelText("Tools config")).textContent).toContain("pty_NEW");
+    expect(screen.getByLabelText("auth header").textContent).toBe("Authorization: Bearer YOUR_TOKEN");
+    await userEvent.click(screen.getByRole("button", { name: "Plain HTTP API" }));
+    await userEvent.click(screen.getByRole("button", { name: "Replace token…" }));
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+    await userEvent.click(screen.getByRole("button", { name: "Replace token" }));
+    await waitFor(() => expect(screen.getByLabelText("HTTP API calls").textContent).toContain("Bearer pty_NEW"));
+  });
+
+  // Accepted plan: the signing secret is fetched and shown only on Show or Copy.
+  it("asks for the signing secret only on Show or Copy, and shows it when copying fails", async () => {
+    const calls = mock({ "GET /api/ui/agents/bosun/secret": { webhook_secret: "whsec_S" } });
+    const user = userEvent.setup();
+    // plain HTTP away from localhost: the browser refuses the clipboard
+    vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("blocked"));
+    render(<Agents me={owner} />);
+    await user.click(await screen.findByText("bosun"));
+    await user.click(screen.getByRole("tab", { name: "Connect" }));
+    expect(screen.getByLabelText("signing secret").textContent).toBe("whsec_••••••••");
+    expect(calls.some((c) => c.url.endsWith("/secret"))).toBe(false);
+    await user.click(screen.getByRole("button", { name: "Copy signing secret" }));
+    await waitFor(() => expect(screen.getByLabelText("signing secret").textContent).toBe("whsec_S"));
+    expect(screen.getByText(/Copying did not work/)).toBeInTheDocument();
+  });
+
+  // Accepted plan: looking at a choice writes nothing; only the button stops the wake-up.
+  it("stops calling a webhook only on the save button, not on picking the inbox", async () => {
+    const calls = mock();
+    render(<Agents me={owner} />);
+    await userEvent.click(await screen.findByText("bosun"));
+    await userEvent.click(screen.getByRole("tab", { name: "Connect" }));
+    await userEvent.click(screen.getByRole("button", { name: "It checks its inbox" }));
+    expect(calls.some((c) => c.method !== "GET")).toBe(false);
+    await userEvent.click(screen.getByRole("button", { name: "Save: stop calling it" }));
+    await waitFor(() => expect(calls.find((c) => c.method === "PUT")?.body).toEqual({ webhook_url: "" }));
+  });
+
+  // Accepted plan: people who are not the owner get no secret, no Replace and no Save and test.
+  it("offers no secret, replace or test to someone who is not the owner", async () => {
+    mock();
+    render(<Agents me={{ ...owner, is_owner: false }} />);
+    await userEvent.click(await screen.findByText("bosun"));
+    await userEvent.click(screen.getByRole("tab", { name: "Connect" }));
+    expect(screen.getAllByRole("region").map((r) => r.getAttribute("aria-label"))).toHaveLength(3);
+    expect(screen.queryByRole("button", { name: /Replace|Show|Save/ })).not.toBeInTheDocument();
   });
 });

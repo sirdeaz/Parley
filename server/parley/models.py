@@ -33,6 +33,13 @@ class Agent(SQLModel, table=True):
         return json.loads(self.approval_rules_json)
 
 
+class LastSeen(SQLModel, table=True):
+    """When an agent's token was last used. Its own table: create_all adds tables, never columns."""
+
+    agent_id: str = Field(primary_key=True, foreign_key="agent.id")
+    at: float  # unix seconds
+
+
 class Thread(SQLModel, table=True):
     id: str = Field(default_factory=lambda: new_id("thr"), primary_key=True)
     status: str = "open"

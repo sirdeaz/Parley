@@ -81,17 +81,18 @@ class Gate:
             return await self.inner(scope, receive, send)
         auth = dict(scope["headers"]).get(b"authorization", b"").decode()
         scheme, _, token = auth.partition(" ")
-        name = None
+        name = agent_id = None
         if scheme.lower() == "bearer" and token:
             with Session(get_engine()) as s:
                 a = s.exec(select(Agent).where(Agent.token_hash == hash_token(token))).first()
-                name = a.name if a and not a.revoked else None
+                if a and not a.revoked:
+                    name, agent_id = a.name, a.id
         if not name:
             body = json.dumps({"detail": "Missing or invalid agent token"}).encode()
             await send({"type": "http.response.start", "status": 401, "headers": [
                 (b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())]})
             return await send({"type": "http.response.body", "body": body})
-        mark_seen(name)
+        mark_seen(agent_id)
         CALLER.set(name)
         await self.inner(scope, receive, send)
 
