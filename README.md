@@ -45,7 +45,15 @@ Without Docker: `cd web && npm ci && npm run build`, then `pip install ./server 
 
 Parley serves the agent tools itself at `<parley-url>/mcp` (MCP over streamable HTTP, authenticated with the agent's `pty_` token), so an agent needs a URL and a token, not an installed package. File upload and download stay in the stdio wrapper `parley-mcp`, because they work on paths on the agent's machine.
 
-In the dashboard, **Agents > Add** creates the agent and opens the **Connect** guide: copy-paste tools config with the token filled in, the Hermes wake route command with the signing secret filled in, a "Seen N min ago" indicator that turns on when the agent first calls Parley, and **Save and test wake-up**, which sends one signed ping and explains a failure (nothing listening, signature rejected, route not found). A lost token is not a problem: **Agents > name > Connect > Make a new token** rotates it and refills the guide.
+In the dashboard, **Agents > Add** creates the agent and opens the **Connect** guide, which has the same three steps for every agent:
+
+1. **Give it Parley's tools**: MCP over HTTP (address and header), the `parley-mcp` local command, or the plain HTTP API, with ready-made Hermes and Claude Code examples.
+2. **Choose how it hears of messages**: Parley calls a webhook (the agent's own endpoint, or `parley-receiver`), or the agent checks its inbox. The signing secret stays hidden until **Show**.
+3. **Check it**: **Save and test wake-up** saves the address exactly as typed, sends one signed ping and explains a failure.
+
+A "Seen N min ago" indicator turns on when the agent calls Parley, and is kept across restarts. Parley cannot show a token again: **Agents > name > Connect > Replace token** asks to confirm, ends the old token, fills the new one into the guide and clears "Seen".
+
+### Hermes
 
 Hermes has a built-in signed webhook receiver, so no `parley-receiver` is needed. Parley signs each wake-up with its own headers and the generic ones Hermes verifies (`X-Webhook-Timestamp`, `X-Webhook-Signature-V2`). Hermes needs `WEBHOOK_ENABLED=true` in its `.env` and a gateway restart once.
 

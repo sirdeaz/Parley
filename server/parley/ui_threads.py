@@ -8,14 +8,15 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlmodel import Session, select
+from sqlalchemy.orm import object_session
 
 from . import auth, storage
-from .agents import SEEN, create_agent, hash_token
+from .agents import create_agent, replace_token
 from .api import msg_out
 from .auth_models import User
 from .db import get_session
 from .delivery import deliver, signed_headers
-from .models import Agent, Attachment, Event, Message, Thread, now
+from .models import Agent, Attachment, Event, LastSeen, Message, Thread, now
 
 router = APIRouter(prefix="/api/ui", tags=["dashboard"])
 write = [Depends(auth.csrf)]
@@ -115,10 +116,10 @@ NAME = re.compile(r"^[a-z][a-z0-9_-]{1,31}$")
 
 
 def agent_view(a: Agent) -> dict:
-    seen = SEEN.get(a.name)
+    seen = object_session(a).get(LastSeen, a.id)
     return {"name": a.name, "webhook_url": a.webhook_url, "revoked": a.revoked,
             "approval_mode": a.approval_mode, "approval_rules": a.approval_rules,
-            "last_seen_seconds": None if seen is None else max(0, int(time.time() - seen))}
+            "last_seen_seconds": None if seen is None else max(0, int(time.time() - seen.at))}
 
 
 def clean_url(url: str | None) -> str | None:
@@ -165,10 +166,8 @@ def set_webhook(name: str, body: WebhookIn, _: User = Depends(auth.owner_only), 
 @router.post("/agents/{name}/token", dependencies=write)
 def rotate_token(name: str, _: User = Depends(auth.owner_only), s: Session = Depends(get_session)):
     """Replace the agent's token (the old one stops working). The new one is shown once."""
-    import secrets
     a = _agent(s, name)
-    token = "pty_" + secrets.token_urlsafe(32)
-    a.token_hash, a.revoked = hash_token(token), False
+    token = replace_token(s, a)
     s.commit()
     return {**agent_view(a), "token": token, "webhook_secret": a.webhook_secret}
 
@@ -192,7 +191,8 @@ HINTS = {
     "timeout": "No answer in time. A firewall or the wrong address is the usual cause.",
     "401": "The agent rejected the signature. The signing secret in the agent's webhook route must be this agent's secret.",
     "403": "The agent rejected the signature. The signing secret in the agent's webhook route must be this agent's secret.",
-    "404": "The agent answered but has no route at that path. Check the route name in the URL.",
+    "404": "No route at that path, or the signature was rejected: some agents, Hermes among them, answer 404 to both. "
+           "Check the path in the address and the signing secret.",
 }
 
 

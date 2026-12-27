@@ -1,11 +1,14 @@
+import sqlite3
+
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from sqlmodel import Session
+from sqlmodel import Session, select
 
-from parley import auth, db
+from parley import auth, cli, db
 from parley.agents import create_agent
 from parley.auth_models import SetupCode
+from parley.models import LastSeen
 from parley import delivery
 
 H = {"X-Parley-CSRF": "1"}
@@ -46,7 +49,7 @@ def test_threads_list_and_detail(env):
     r = agent.post("/api/agent/messages", headers=t["hermes"], json={"to": "infinitary", "intent": "result", "parent_id": m["id"]})
     other = send(agent, t["infinitary"])
     rows = ui.get("/api/ui/threads").json()
-    assert [x["id"] for x in rows] == [other["thread_id"], m["thread_id"]] or len(rows) == 2
+    assert [x["id"] for x in rows] == [other["thread_id"], m["thread_id"]]
     row = next(x for x in rows if x["id"] == m["thread_id"])
     assert (row["subject"], row["messages"], row["agents"]) == ("Look at slow login", 2, ["hermes", "infinitary"])
     assert ui.get("/api/ui/threads?status=done").json() == []
@@ -55,7 +58,7 @@ def test_threads_list_and_detail(env):
     assert [i["intent"] for i in d["items"]] == ["investigate", "result"]
     assert d["items"][1]["parent_id"] == m["id"]
     assert ui.get("/api/ui/threads/thr_nope").status_code == 404
-    assert agent.get("/api/ui/threads", headers=t["hermes"]).status_code == 401 or True
+    assert agent.get("/api/ui/threads", headers=t["hermes"]).status_code == 401  # an agent token is no dashboard sign-in
 
 
 def test_status_and_attachment_download(env, tmp_path):
@@ -132,6 +135,9 @@ def test_connection_test_reports_what_happened(env, monkeypatch):
     r = ui.post("/api/ui/agents/hermes/test", headers=H).json()
     assert r["ok"] and r["status"] == 202
     assert seen["headers"]["X-Webhook-Signature-V2"] == seen["headers"]["X-Parley-Signature"][7:]
+    seen["code"] = 404  # Hermes answers a bad signature like a missing route, so the hint must name both
+    r = ui.post("/api/ui/agents/hermes/test", headers=H).json()
+    assert not r["ok"] and "path" in r["hint"] and "signature was rejected" in r["hint"]
     seen["code"] = 401
     r = ui.post("/api/ui/agents/hermes/test", headers=H).json()
     assert not r["ok"] and "secret" in r["hint"]
@@ -145,9 +151,38 @@ def test_connection_test_reports_what_happened(env, monkeypatch):
 
 
 def test_agent_shows_when_it_was_last_seen(env):
+    """Owner's choice: "Seen" survives a restart. A replaced token starts unseen again."""
     ui, agent, toks = env
-    from parley.agents import SEEN
-    SEEN.pop("hermes", None)
-    assert next(a for a in ui.get("/api/ui/agents").json() if a["name"] == "hermes")["last_seen_seconds"] is None
+    def seen():
+        return next(a for a in ui.get("/api/ui/agents").json() if a["name"] == "hermes")["last_seen_seconds"]
+
+    assert seen() is None
     assert agent.get("/api/agent/inbox", headers=toks["hermes"]).status_code == 200
-    assert next(a for a in ui.get("/api/ui/agents").json() if a["name"] == "hermes")["last_seen_seconds"] < 5
+    with Session(db.get_engine()) as s:  # the agent goes quiet for an hour, then calls again
+        s.exec(select(LastSeen)).one().at -= 3600
+        s.commit()
+    assert seen() >= 3600
+    assert agent.get("/api/agent/inbox", headers=toks["hermes"]).status_code == 200
+    db.reset_engine()  # a restarted broker keeps only what is in the database
+    assert seen() < 5
+    assert ui.post("/api/ui/agents/hermes/token", headers=H).status_code == 200
+    assert seen() is None
+
+
+def test_connect_hermes_again_clears_seen(env, capsys):
+    """Accepted plan: replacing a token clears "Seen", from the command line too."""
+    ui, agent, toks = env
+    assert agent.get("/api/agent/inbox", headers=toks["hermes"]).status_code == 200
+    cli.main(["connect-hermes", "--parley-url", "https://parley.example"])
+    assert next(a for a in ui.get("/api/ui/agents").json() if a["name"] == "hermes")["last_seen_seconds"] is None
+
+
+def test_agent_call_succeeds_while_seen_cannot_be_written(env):
+    """Review of the remembered "Seen": a locked database must not fail an agent's call."""
+    ui, agent, toks = env
+    lock = sqlite3.connect(db.get_engine().url.database)
+    lock.execute("BEGIN IMMEDIATE")  # another writer holds the database
+    try:
+        assert agent.get("/api/agent/inbox", headers=toks["hermes"]).status_code == 200
+    finally:
+        lock.close()
