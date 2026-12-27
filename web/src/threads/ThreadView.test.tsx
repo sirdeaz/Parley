@@ -55,6 +55,19 @@ describe("ThreadView", () => {
     expect(post?.[0]).toBe("/api/ui/messages/m1/retry");
   });
 
+  // Request: an undelivered notice from Parley does not fail the thread's work.
+  it("does not mark a branch failed for an undelivered notice", async () => {
+    mockThread(thread([
+      msg("m1", null, "forge", "bosun", "task"),
+      msg("m2", "m1", "bosun", "forge", "deploy.production", { state: "rejected", approval: "rejected" }),
+      msg("m3", "m1", "bosun", "purser", "notes", { state: "failed" }),
+      msg("m4", "m2", "parley", "bosun", "approval.rejected", { state: "failed", payload: { rejected_by: "me@x.io", to: "forge", intent: "deploy.production" } }),
+    ]));
+    render(<ThreadView id="thr_1" onOpenApprovals={() => {}} />);
+    expect(await screen.findByRole("button", { name: /forge · deploy\.production/ })).not.toHaveTextContent("Failed");
+    expect(screen.getByRole("button", { name: /purser · notes/ })).toHaveTextContent("Failed");
+  });
+
   it("explains who decided an approval and by which rule", async () => {
     mockThread(thread([msg("m1", null, "forge", "bosun", "deploy.production", { approval: "approved", decided_by: "me@x.io", approval_rule: "baseline strict" })]));
     render(<ThreadView id="thr_1" onOpenApprovals={() => {}} />);

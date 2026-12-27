@@ -90,7 +90,8 @@ function Message({ m, onRetry, onOpenApprovals }: { m: ThreadMsg; onRetry: (id: 
 function Branch({ head, all, ctx }: { head: ThreadMsg; all: ThreadMsg[]; ctx: Ctx }) {
   const [open, setOpen] = useState(true);
   const members = descendants(head, all);
-  const failed = members.some((x) => x.state === "failed");
+  // as on the thread list: an undelivered notice does not mean the lane's work failed
+  const failed = members.some((x) => x.state === "failed" && x.from !== SYSTEM);
   const waiting = members.some((x) => x.approval === "waiting");
   const lane = hueFor(head.to);
   return (

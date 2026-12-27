@@ -77,8 +77,10 @@ def deliveries(_: User = Depends(auth.current_user), s: Session = Depends(get_se
     queued (approved or auto, webhook not yet answered with a 2xx)."""
     hooks = {a.name for a in s.exec(select(Agent).where(Agent.webhook_url.is_not(None))).all()}
     rows = s.exec(select(Message).where(
-        (Message.state == "failed") | (Message.last_error.is_not(None))
-        | ((Message.state == "pending") & (Message.delivered_at.is_(None)) & (Message.approval != "waiting"))
+        (Message.state == "failed")
+        # any other state has left delivery, so its kept last_error is history: nothing retries it
+        | ((Message.state == "pending") & (Message.last_error.is_not(None)
+           | (Message.delivered_at.is_(None) & (Message.approval != "waiting"))))
     ).order_by(Message.created_at.desc()).limit(200)).all()
     out = []
     for m in rows:

@@ -334,5 +334,9 @@ def test_a_note_that_cannot_be_delivered_stays_in_the_inbox_and_makes_no_other(w
     [row] = world.ui.get("/api/ui/threads").json()
     assert (row["status"], row["failed"]) == ("open", False)
 
+    [delivery] = world.ui.get("/api/ui/deliveries").json()
+    assert (delivery["id"], delivery["kind"]) == (note["id"], "failed")
+
     world.tool("hermes", "ack_message", message_id=note["id"])
     assert world.tool("hermes", "read_inbox") == []
+    assert world.ui.get("/api/ui/deliveries").json() == []  # nothing retries a note that was read
