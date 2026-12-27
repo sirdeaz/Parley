@@ -10,6 +10,7 @@ from sqlmodel import Session, select
 
 from .db import get_engine, get_session
 from .models import Agent, LastSeen
+from .visibility import SYSTEM
 
 
 log = logging.getLogger("parley")
@@ -47,8 +48,15 @@ def replace_token(session: Session, agent: Agent) -> str:
     return token
 
 
+class ReservedName(ValueError):
+    pass
+
+
 def create_agent(session: Session, name: str, webhook_url: str | None = None) -> tuple[Agent, str]:
     """Returns the agent and its plaintext token (shown once; only the hash is stored)."""
+    # The broker's notices carry this sender, so an agent of that name could read what they say to others.
+    if name == SYSTEM:
+        raise ReservedName(f"The name '{SYSTEM}' is reserved for Parley's own notices. Choose another name.")
     token = new_token()
     agent = Agent(name=name, token_hash=hash_token(token), webhook_url=webhook_url)
     session.add(agent)

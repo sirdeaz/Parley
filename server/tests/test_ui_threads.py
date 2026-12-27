@@ -186,3 +186,16 @@ def test_agent_call_succeeds_while_seen_cannot_be_written(env):
         assert agent.get("/api/agent/inbox", headers=toks["hermes"]).status_code == 200
     finally:
         lock.close()
+
+
+def test_no_agent_can_take_the_brokers_own_sender_name(env):
+    """PARL-8 follow-up: notices are sent as `parley`, so an agent of that name would read other agents' notices."""
+    ui, _, _ = env
+    r = ui.post("/api/ui/agents", headers=H, json={"name": "parley"})
+    assert (r.status_code, "reserved" in r.json()["detail"]) == (422, True)
+    for argv in (["create-agent", "parley"],
+                 ["connect-hermes", "--name", "parley", "--parley-url", "https://p.example"]):
+        with pytest.raises(SystemExit) as e:
+            cli.main(argv)
+        assert "reserved" in str(e.value)
+    assert [a["name"] for a in ui.get("/api/ui/agents").json()] == ["hermes", "infinitary"]
