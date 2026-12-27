@@ -87,7 +87,7 @@ def run(a):
         with Session(get_engine()) as s:
             if s.exec(select(Agent).where(Agent.name == a.name)).first():
                 raise SystemExit(f"An agent named '{a.name}' already exists. For a new token, rotate it in the "
-                                 f"dashboard (Agents > {a.name} > Connect) or run: parley connect-hermes --name {a.name} ...")
+                                 f"dashboard (Agents > {a.name} > Setup) or run: parley connect-hermes --name {a.name} ...")
             agent, token = create_agent(s, a.name, a.webhook_url)
         print(f"agent: {agent.name}\ntoken: {token}\nwebhook secret: {agent.webhook_secret}")
     elif a.cmd == "purge":

@@ -97,7 +97,7 @@ Responsive on desktop and phone (phone layout is the harder one, design it first
 - Sign in, first-run setup, and Settings > Account (change password) and Users (owner only)
 - Thread list and thread view (messages, branches, status, attachments)
 - Approval queue (approve or reject, see what is being asked)
-- Agents (register, create or revoke tokens, set webhook URL, baseline mode and per-type overrides)
+- Agents (register, create or revoke tokens, set webhook address, baseline mode and per-type overrides)
 - Delivery status and failures
 - Settings (retention, retry count)
 

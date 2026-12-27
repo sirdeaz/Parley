@@ -8,7 +8,7 @@ from outside, never as the captain's words.
 ## 1. Receiver
 
 Create the agent in the dashboard (Agents) and copy its `pty_` token and `whsec_` secret. Set its
-webhook URL to where the receiver listens, for example `http://127.0.0.1:9000/` when Parley and
+webhook address to where the receiver listens, for example `http://127.0.0.1:9000/` when Parley and
 Infinitary share a machine.
 
 ```

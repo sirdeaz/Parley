@@ -1,5 +1,6 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Agent } from "../api";
 import { plainHttp } from "../test-clipboard";
@@ -7,6 +8,10 @@ import { Agents } from "./Agents";
 
 const bosun: Agent = { name: "bosun", webhook_url: "https://bosun.lan:8443/hook", revoked: false, approval_mode: "strict", approval_rules: { "deploy.*": "ask" } };
 const owner = { id: "u1", email: "o@x.io", is_owner: true };
+/** bosun once it has called Parley with its token. */
+const returning: Agent = { ...bosun, last_seen_seconds: 120 };
+const STEPS = ["Give it Parley's tools", "Choose how it hears of messages", "Check it"];
+const step = (name: string) => within(screen.getByRole("region", { name }));
 
 type Call = { url: string; method: string; body?: unknown };
 function mock(handlers: Record<string, unknown> = {}) {
@@ -20,7 +25,7 @@ function mock(handlers: Record<string, unknown> = {}) {
   }));
   return calls;
 }
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe("Agents", () => {
   it("shows a new agent's token and signing secret once after creating it", async () => {
@@ -40,7 +45,7 @@ describe("Agents", () => {
     await screen.findByText("bosun");
     expect(screen.queryByRole("button", { name: /Add/ })).not.toBeInTheDocument();
     await userEvent.click(screen.getByText("bosun"));
-    expect(screen.queryByRole("button", { name: "Show signing secret" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Replace|Show|Save|Revoke/ })).not.toBeInTheDocument();
   });
 
   it("saves baseline and override changes right away", async () => {
@@ -68,7 +73,7 @@ describe("Agents", () => {
     await waitFor(() => expect(calls.some((c) => c.url === "/api/ui/agents/bosun/revoke")).toBe(true));
   });
 
-  // Ask: the Connect screen is not generic enough; accepted design: three steps, no agent type to pick.
+  // Ask: the setup screen is not generic enough; accepted design: three steps, no agent type to pick.
   it("gives a new agent the same three steps, and saves the webhook address exactly as typed", async () => {
     const calls = mock({
       "POST /api/ui/agents": { ...bosun, name: "purser", webhook_url: null, token: "pty_SECRET", webhook_secret: "whsec_SIGN" },
@@ -79,10 +84,11 @@ describe("Agents", () => {
     await userEvent.type(screen.getByLabelText("Name"), "purser");
     await userEvent.click(screen.getByRole("button", { name: "Create agent" }));
     expect(screen.queryByRole("tab")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Revoke" })).not.toBeInTheDocument(); // nothing to remove yet
     expect((await screen.findByLabelText("auth header")).textContent).toBe("Authorization: Bearer pty_SECRET");
     expect(screen.getByLabelText("MCP address").textContent).toBe(`${window.location.origin}/mcp`);
     await userEvent.click(screen.getByRole("button", { name: "Parley calls it" }));
-    await userEvent.type(screen.getByLabelText("Webhook address, as Parley reaches it"), "http://10.0.0.7:8644/hook");
+    await userEvent.type(screen.getByLabelText("Here in Parley: webhook address, as Parley reaches it"), "http://10.0.0.7:8644/hook");
     await userEvent.click(screen.getByRole("button", { name: "Save and test wake-up" }));
     expect(await screen.findByText(/Nothing is listening/)).toBeInTheDocument();
     expect(calls.find((c) => c.method === "PUT")).toMatchObject({ url: "/api/ui/agents/purser/webhook", body: { webhook_url: "http://10.0.0.7:8644/hook" } });
@@ -94,7 +100,6 @@ describe("Agents", () => {
     const user = userEvent.setup();
     render(<Agents me={owner} />);
     await user.click(await screen.findByText("bosun"));
-    await user.click(screen.getByRole("tab", { name: "Connect" }));
     expect(screen.getByLabelText("auth header").textContent).toBe("Authorization: Bearer YOUR_TOKEN");
     await user.click(screen.getByRole("button", { name: "Plain HTTP API" }));
     const copy = screen.getByRole("button", { name: "Copy HTTP API calls" });
@@ -109,10 +114,9 @@ describe("Agents", () => {
 
   // Clean screen: what a press could not do is said where it was pressed.
   it("says why a save failed beside the Save and test button", async () => {
-    mock({ "PUT /api/ui/agents/bosun/webhook": new Response(JSON.stringify({ detail: "Webhook URL must start with http:// or https://" }), { status: 422 }) });
+    mock({ "PUT /api/ui/agents/bosun/webhook": new Response(JSON.stringify({ detail: "Webhook address must start with http:// or https://" }), { status: 422 }) });
     render(<Agents me={owner} />);
     await userEvent.click(await screen.findByText("bosun"));
-    await userEvent.click(screen.getByRole("tab", { name: "Connect" }));
     await userEvent.click(screen.getByRole("button", { name: "Save and test wake-up" }));
     expect(await within(screen.getByRole("region", { name: "Check it" })).findByRole("alert")).toHaveTextContent("must start with http://");
   });
@@ -124,7 +128,6 @@ describe("Agents", () => {
     const browser = plainHttp();
     render(<Agents me={owner} />);
     await user.click(await screen.findByText("bosun"));
-    await user.click(screen.getByRole("tab", { name: "Connect" }));
     expect(calls.some((c) => c.url.endsWith("/secret"))).toBe(false);
     const copy = screen.getByRole("button", { name: "Copy signing secret" });
     await user.click(copy);
@@ -157,8 +160,8 @@ describe("Agents", () => {
     expect(screen.getByText(/Copying did not work/)).toBeInTheDocument();
   });
 
-  // Ask: a button no longer reads Copied after its value changes.
-  it("copies the Connection tab's new token, and drops Copied once the token is replaced again", async () => {
+  // Ask: a button no longer reads Copied after its value changes. Accepted plan: the new token is also shown bare.
+  it("copies the replaced token shown on Setup, and drops Copied once the token is replaced again", async () => {
     let n = 0;
     mock();
     const answer = fetch;
@@ -169,7 +172,7 @@ describe("Agents", () => {
     render(<Agents me={owner} />);
     await user.click(await screen.findByText("bosun"));
     const rotate = async () => {
-      await user.click(screen.getByRole("button", { name: "Rotate token" }));
+      await user.click(screen.getByRole("button", { name: "Replace token…" }));
       await user.click(screen.getByRole("button", { name: "Replace token" }));
     };
     await rotate();
@@ -186,20 +189,83 @@ describe("Agents", () => {
     const calls = mock();
     render(<Agents me={owner} />);
     await userEvent.click(await screen.findByText("bosun"));
-    await userEvent.click(screen.getByRole("tab", { name: "Connect" }));
     await userEvent.click(screen.getByRole("button", { name: "It checks its inbox" }));
     expect(calls.some((c) => c.method !== "GET")).toBe(false);
     await userEvent.click(screen.getByRole("button", { name: "Save: stop calling it" }));
     await waitFor(() => expect(calls.find((c) => c.method === "PUT")?.body).toEqual({ webhook_url: "" }));
   });
 
-  // Accepted plan: people who are not the owner get no secret, no Replace and no Save and test.
-  it("offers no secret, replace or test to someone who is not the owner", async () => {
+  // Ask: one tab, named Setup, in place of Connection and Connect.
+  it("opens an agent on Setup, beside Approvals only", async () => {
     mock();
+    render(<Agents me={owner} />);
+    await userEvent.click(await screen.findByText("bosun"));
+    expect(screen.getAllByRole("tab").map((t) => [t.textContent, t.getAttribute("aria-selected")])).toEqual([["Setup", "true"], ["Approvals", "false"]]);
+    for (const name of STEPS) expect(step(name).queryByRole("button", { name: /^(Change|Open)$/ })).not.toBeInTheDocument(); // never seen: all open
+  });
+
+  // Accepted plan: a returning owner sees one row per step, and reaches any setting with one press.
+  it("folds the steps of an agent that has called Parley, each one press from its settings", async () => {
+    const calls = mock({ "GET /api/ui/agents": [returning] });
+    const user = userEvent.setup();
+    render(<Agents me={owner} />);
+    await user.click(await screen.findByText("bosun"));
+    expect(step("Choose how it hears of messages").getByText("Parley → agent. Calls bosun.lan:8443")).toBeInTheDocument();
+    expect(screen.queryByLabelText("auth header")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("signing secret")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Revoke" })).toBeInTheDocument(); // never folded
+    await user.click(step("Give it Parley's tools").getByRole("button", { name: "Change" }));
+    expect(screen.getByRole("button", { name: "Replace token…" })).toBeInTheDocument();
+    await user.click(step("Choose how it hears of messages").getByRole("button", { name: "Change" }));
+    expect(screen.getByLabelText("signing secret")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save without testing" })).toBeInTheDocument();
+    await user.click(step("Check it").getByRole("button", { name: "Open" }));
+    expect(screen.getByRole("button", { name: "Save and test wake-up" })).toBeInTheDocument();
+    expect(calls.every((c) => c.method === "GET" && !c.url.endsWith("/secret"))).toBe(true);
+  });
+
+  // Accepted plan: folding is decided when the tab opens, so a first call during setup never snaps a step shut.
+  it("keeps the steps open when the agent first calls during setup", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const answers: Record<string, unknown> = {};
+    mock(answers);
+    render(<Agents me={owner} />);
+    await userEvent.click(await screen.findByText("bosun"));
+    answers["GET /api/ui/agents"] = [returning];
+    await act(() => vi.advanceTimersByTimeAsync(4000));
+    expect(screen.getByText("Seen 2 min ago")).toBeInTheDocument();
+    expect(screen.getByLabelText("auth header")).toBeInTheDocument();
+  });
+
+  // Accepted plan: a revoked agent opens step 1, and has no access left to remove.
+  it("opens step 1 of a revoked agent", async () => {
+    mock({ "GET /api/ui/agents": [{ ...returning, revoked: true }] });
+    render(<Agents me={owner} />);
+    await userEvent.click(await screen.findByText("bosun"));
+    expect(screen.getByRole("button", { name: "Make a new token" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("signing secret")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Revoke" })).not.toBeInTheDocument();
+  });
+
+  // Accepted plan: saving the address stays possible without waking the agent.
+  it("saves the webhook address without sending a test", async () => {
+    const calls = mock();
+    render(<Agents me={owner} />);
+    await userEvent.click(await screen.findByText("bosun"));
+    await userEvent.click(screen.getByRole("button", { name: "Save without testing" }));
+    expect(await screen.findByText("Saved.")).toBeInTheDocument();
+    expect(calls.filter((c) => c.method !== "GET")).toEqual([{ url: "/api/ui/agents/bosun/webhook", method: "PUT", body: { webhook_url: "https://bosun.lan:8443/hook" } }]);
+  });
+
+  // Accepted plan: people who are not the owner get no secret, Replace, Save or Revoke, folded or open.
+  it.each([["never seen", bosun], ["seen before", returning]])("offers no secret, replace, save or revoke to someone who is not the owner (%s)", async (_, agent) => {
+    const calls = mock({ "GET /api/ui/agents": [agent] });
     render(<Agents me={{ ...owner, is_owner: false }} />);
     await userEvent.click(await screen.findByText("bosun"));
-    await userEvent.click(screen.getByRole("tab", { name: "Connect" }));
-    expect(screen.getAllByRole("region").map((r) => r.getAttribute("aria-label"))).toHaveLength(3);
-    expect(screen.queryByRole("button", { name: /Replace|Show|Save/ })).not.toBeInTheDocument();
+    for (const change of screen.queryAllByRole("button", { name: /^(Change|Open)$/ })) await userEvent.click(change);
+    expect(screen.getAllByRole("region").map((r) => r.getAttribute("aria-label"))).toEqual(STEPS);
+    expect(screen.getByLabelText("signing secret").textContent).toBe("YOUR_SIGNING_SECRET");
+    expect(screen.queryByRole("button", { name: /Replace|Show|Save|Revoke/ })).not.toBeInTheDocument();
+    expect(calls.some((c) => c.url.endsWith("/secret"))).toBe(false);
   });
 });
