@@ -1,7 +1,8 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ThreadDetail, ThreadMsg } from "../api";
+import { Threads } from "./Threads";
 import { ThreadView } from "./ThreadView";
 
 const msg = (id: string, parent: string | null, from: string, to: string, intent: string, extra: Partial<ThreadMsg> = {}): ThreadMsg => ({
@@ -82,6 +83,20 @@ describe("ThreadView", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Mark done" }));
     const post = f.mock.calls.find((c) => c[1]?.method === "POST");
     expect(post?.[0]).toBe("/api/ui/threads/thr_1/done");
+  });
+
+  // Approved plan: a person marks a thread done; the list beside it must not keep the old status.
+  it("shows a thread as done in the list as soon as it is marked", async () => {
+    let status: ThreadDetail["status"] = "open";
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") status = "done";
+      const t = { ...thread([msg("m1", null, "forge", "bosun", "task")]), status };
+      return new Response(JSON.stringify(url.endsWith("/threads") ? [t] : t), { status: 200 });
+    }));
+    render(<Threads selected="thr_1" onSelect={() => {}} onOpenApprovals={() => {}} />);
+    const row = await screen.findByRole("link", { name: /Ship it/ });
+    await userEvent.click(await screen.findByRole("button", { name: "Mark done" }));
+    await waitFor(() => expect(row).toHaveTextContent("Done"));
   });
 
   it("offers neither Mark done nor reopen on a done thread", async () => {

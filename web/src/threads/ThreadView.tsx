@@ -137,7 +137,8 @@ function Nodes({ list, all, ctx }: { list: ThreadMsg[]; all: ThreadMsg[]; ctx: C
   );
 }
 
-export function ThreadView({ id, onBack, onOpenApprovals }: { id: string; onBack?: () => void; onOpenApprovals: () => void }) {
+export function ThreadView({ id, onBack, onOpenApprovals, onChanged }:
+  { id: string; onBack?: () => void; onOpenApprovals: () => void; onChanged?: () => void }) {
   const [t, setT] = useState<ThreadDetail | null>(null);
   const [missing, setMissing] = useState(false);
   const [doneError, setDoneError] = useState("");
@@ -164,6 +165,7 @@ export function ThreadView({ id, onBack, onOpenApprovals }: { id: string; onBack
       setDoneError(`Not marked done: ${(e as Error).message}`);
     }
     load();
+    onChanged?.(); // the list beside this view would otherwise show the old status until its next poll
   }
 
   if (missing && !t) return <div className="p-4 text-sm text-muted-foreground">This thread no longer exists. It may have passed the retention period.</div>;
