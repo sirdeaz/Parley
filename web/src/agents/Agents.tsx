@@ -2,8 +2,8 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { api, ApiError, type Agent, type AgentMode, type Me } from "../api";
 import { Icon } from "../icons";
 import { hueFor } from "../parts";
-import { Alert, Button, CopyButton, Field } from "../ui";
-import { Connect, type Creds } from "./Connect";
+import { Alert, Button, Field, Secret } from "../ui";
+import { hostOf, Setup, type Creds } from "./Setup";
 
 const MODES: { id: AgentMode; label: string; icon: "lock" | "hand" | "zap"; line: string }[] = [
   { id: "strict", label: "Strict", icon: "lock", line: "Everything waits for you." },
@@ -16,17 +16,6 @@ function ModeChip({ agent }: { agent: Agent }) {
   const m = MODES.find((x) => x.id === agent.approval_mode)!;
   const tone = agent.approval_mode === "auto" ? "done" : agent.approval_mode === "strict" ? "failed" : "waiting";
   return <span className={`pl-chip pl-chip-sm pl-chip-${tone}`}><Icon name={m.icon} />{agent.approval_mode === "ask_types" ? "Ask" : m.label}</span>;
-}
-
-function Secret({ title, value, note }: { title: string; value: string; note: string }) {
-  return (
-    <div className="pl-secret flex flex-col gap-2">
-      <div className="flex items-center justify-between"><b className="text-sm">{title}</b><Icon name="key" /></div>
-      <div className="pl-payload break-all select-all">{value}</div>
-      <div className="pl-cap">{note}</div>
-      <CopyButton value={value} />
-    </div>
-  );
 }
 
 function AddAgent({ onCreated, onCancel }: { onCreated: (a: Agent & { token: string; webhook_secret: string }) => void; onCancel: () => void }) {
@@ -44,7 +33,7 @@ function AddAgent({ onCreated, onCancel }: { onCreated: (a: Agent & { token: str
       <h1 className="m-0 text-display">Add agent</h1>
       <p className="m-0 text-sm text-muted-foreground">Name it exactly as other agents will address it, in lowercase.</p>
       <Field id="ag-name" label="Name" autoComplete="off" autoCapitalize="none" value={name} onChange={(e) => setName(e.target.value)} />
-      <Field id="ag-url" label="Webhook URL (optional)" type="url" className="font-mono" autoComplete="off" value={url} onChange={(e) => setUrl(e.target.value)} />
+      <Field id="ag-url" label="Webhook address (optional)" type="url" className="font-mono" autoComplete="off" value={url} onChange={(e) => setUrl(e.target.value)} />
       <div className="pl-cap">Without a webhook the agent reads its inbox instead (pull only).</div>
       {err && <Alert>{err}</Alert>}
       <Button type="submit">Create agent</Button>
@@ -60,73 +49,10 @@ function Created({ a, onDone }: { a: Agent & { token: string; webhook_secret: st
       <h1 className="m-0 text-display">{a.name} is ready</h1>
       <Secret title="Agent token: copy it now" value={a.token} note="Shown once. Parley stores only a hash. The agent sends it with every call." />
       <Secret title="Webhook signing secret" value={a.webhook_secret} note="The receiver verifies webhook signatures with this. You can show it again later." />
-      <h2 className="pl-h m-0">Connect it</h2>
+      <h2 className="pl-h m-0">Set it up</h2>
     </div>
-    <Connect agent={a} creds={a} owner />
+    <Setup agent={a} creds={a} owner isNew />
     <div className="px-4"><Button variant="outline" className="w-full" onClick={onDone}>Done</Button></div>
-    </div>
-  );
-}
-
-function Connection({ agent, owner, reload }: { agent: Agent; owner: boolean; reload: () => void }) {
-  const [url, setUrl] = useState(agent.webhook_url ?? "");
-  const [msg, setMsg] = useState("");
-  const [secret, setSecret] = useState<string | null>(null);
-  const [fresh, setFresh] = useState<string | null>(null);
-  const [confirm, setConfirm] = useState<"rotate" | "revoke" | null>(null);
-  const [err, setErr] = useState("");
-
-  const run = async (fn: () => Promise<void>) => {
-    setErr(""); setMsg("");
-    try { await fn(); } catch (x) { setErr(x instanceof ApiError ? x.message : "Could not reach the server."); }
-  };
-
-  return (
-    <div className="flex flex-col gap-4 px-4">
-      {err && <Alert>{err}</Alert>}
-      <div className="flex flex-col gap-2">
-        <Field id="wh-url" label="Webhook URL" type="url" className="font-mono text-xs" disabled={!owner} value={url} onChange={(e) => setUrl(e.target.value)} />
-        {owner && <Button variant="outline" onClick={() => run(async () => { await api(`/agents/${agent.name}/webhook`, { method: "PUT", body: { webhook_url: url } }); setMsg("Saved."); reload(); })}>Save webhook</Button>}
-        {msg && <div className="pl-cap text-status-done" role="status">{msg}</div>}
-      </div>
-
-      {owner && (
-        <div className="flex flex-col gap-2">
-          <div className="pl-over">Signing secret</div>
-          {secret === null
-            ? <Button variant="outline" onClick={() => run(async () => setSecret((await api<{ webhook_secret: string }>(`/agents/${agent.name}/secret`)).webhook_secret))}>Show signing secret</Button>
-            : <div className="pl-payload break-all select-all">{secret}</div>}
-        </div>
-      )}
-
-      {fresh && <Secret title="New token: copy it now" value={fresh} note="Shown once. The old token no longer works." />}
-
-      {owner && (
-        <div className="flex flex-col gap-2">
-          <div className="pl-over">Token</div>
-          {confirm === null && (
-            <div className="flex gap-2">
-              <Button variant="outline" className="flex-1" onClick={() => setConfirm("rotate")}>Rotate token</Button>
-              {!agent.revoked && <Button variant="reject" className="flex-1" onClick={() => setConfirm("revoke")}>Revoke</Button>}
-            </div>
-          )}
-          {confirm && (
-            <div className="pl-card flex flex-col gap-3 p-4" role="alertdialog" aria-label="Confirm">
-              <div className="pl-h">{confirm === "rotate" ? `Replace ${agent.name}'s token?` : `Revoke ${agent.name}?`}</div>
-              <div className="text-sm text-muted-foreground">{confirm === "rotate" ? "The current token stops working at once. You get a new one to copy." : "Its token stops working and it can no longer send or receive. You can issue a new token later."}</div>
-              <div className="flex gap-2">
-                <Button variant="outline" className="flex-1" onClick={() => setConfirm(null)}>Cancel</Button>
-                <button type="button" className="min-h-11 flex-1 rounded-md bg-destructive-solid px-4 text-label font-semibold text-white"
-                  onClick={() => run(async () => {
-                    if (confirm === "rotate") setFresh((await api<{ token: string }>(`/agents/${agent.name}/token`, { method: "POST" })).token);
-                    else await api(`/agents/${agent.name}/revoke`, { method: "POST" });
-                    setConfirm(null); reload();
-                  })}>{confirm === "rotate" ? "Replace token" : "Revoke agent"}</button>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
     </div>
   );
 }
@@ -182,7 +108,7 @@ function Approvals({ agent, reload }: { agent: Agent; reload: () => void }) {
 }
 
 function Detail({ agent, owner, reload, onBack }: { agent: Agent; owner: boolean; reload: () => void; onBack: () => void }) {
-  const [tab, setTab] = useState<"conn" | "setup" | "appr">("conn");
+  const [tab, setTab] = useState<"setup" | "appr">("setup");
   const [creds, setCreds] = useState<Creds | null>(null);
   return (
     <div className="flex flex-col gap-3 pb-6">
@@ -195,21 +121,19 @@ function Detail({ agent, owner, reload, onBack }: { agent: Agent; owner: boolean
         <ModeChip agent={agent} />
       </div>
       <div className="pl-tabs mx-4" role="tablist">
-        {([["conn", "Connection"], ["setup", "Connect"], ["appr", "Approvals"]] as const).map(([id, label]) => (
+        {([["setup", "Setup"], ["appr", "Approvals"]] as const).map(([id, label]) => (
           <button key={id} role="tab" aria-selected={tab === id} type="button" onClick={() => setTab(id)}
             className={`border-0 bg-transparent px-0 py-2 text-label font-semibold ${tab === id ? "-mb-px border-b-2 border-primary text-foreground" : "text-muted-foreground"}`}
             style={{ borderBottom: tab === id ? "2px solid var(--primary)" : "2px solid transparent" }}>{label}</button>
         ))}
       </div>
-      {tab === "conn" ? <Connection agent={agent} owner={owner} reload={reload} />
-        : tab === "setup" ? <Connect agent={agent} creds={creds} owner={owner} onRotated={(c) => { setCreds(c); reload(); }} onSaved={reload} />
+      {tab === "setup" ? <Setup agent={agent} creds={creds} owner={owner} onToken={(c) => { setCreds(c); reload(); }} onSaved={reload} />
         : <Approvals key={agent.name} agent={agent} reload={reload} />}
     </div>
   );
 }
 
 const hueClass = hueFor;
-function hostOf(u: string) { try { return new URL(u).host; } catch { return u; } }
 
 export function Agents({ me }: { me: Me }) {
   const [agents, setAgents] = useState<Agent[] | null>(null);

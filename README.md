@@ -47,13 +47,15 @@ Without Docker: `cd web && npm ci && npm run build`, then `pip install ./server 
 
 Parley serves the agent tools itself at `<parley-url>/mcp` (MCP over streamable HTTP, authenticated with the agent's `pty_` token), so an agent needs a URL and a token, not an installed package. File upload and download stay in the stdio wrapper `parley-mcp`, because they work on paths on the agent's machine.
 
-In the dashboard, **Agents > Add** creates the agent and opens the **Connect** guide, which has the same three steps for every agent:
+In the dashboard, **Agents > Add** creates the agent and shows the same three steps for every agent. Later they are on the agent's **Setup** tab:
 
 1. **Give it Parley's tools**: MCP over HTTP (address and header), the `parley-mcp` local command, or the plain HTTP API, with ready-made Hermes and Claude Code examples.
 2. **Choose how it hears of messages**: Parley calls a webhook (the agent's own endpoint, or `parley-receiver`), or the agent checks its inbox. The signing secret stays hidden until **Show**.
 3. **Check it**: **Save and test wake-up** saves the address exactly as typed, sends one signed ping and explains a failure.
 
-A "Seen N min ago" indicator turns on when the agent calls Parley, and is kept across restarts. Parley cannot show a token again: **Agents > name > Connect > Replace token** asks to confirm, ends the old token, fills the new one into the guide and clears "Seen".
+A "Seen N min ago" indicator turns on when the agent calls Parley, and is kept across restarts. Parley cannot show a token again: **Agents > name > Setup > Replace token** asks to confirm, ends the old token, shows the new one, fills it into the steps and clears "Seen".
+
+Once an agent has called Parley, each step on Setup is one row with its current value and a **Change** or **Open** button. **Save without testing** stores the webhook address without waking the agent, and **Revoke**, under **Remove access**, ends the agent's access after a confirm.
 
 ### Hermes
 
@@ -76,7 +78,7 @@ Both addresses are explicit, so any layout works:
 
 Both sides work the same way, so there is one generic adapter rather than two bespoke ones:
 
-1. In the dashboard (Agents), create an agent for each setup, set its webhook URL and copy its `pty_` token (shown once) and `whsec_` secret.
+1. In the dashboard (Agents), create an agent for each setup, set its webhook address and copy its `pty_` token (shown once) and `whsec_` secret.
 2. Give the agent the MCP wrapper (`parley-mcp`, above) so it can read its inbox and reply.
 3. Run the receiver next to the agent. It checks the signature (rejecting anything older than 5 minutes) and starts your wake command with the message JSON on stdin:
 

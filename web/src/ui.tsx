@@ -130,3 +130,15 @@ export function Page({ title, onBack, children }: { title: string; onBack?: () =
     </div>
   );
 }
+
+/** A value Parley shows once, with its copy button. */
+export function Secret({ title, value, note }: { title: string; value: string; note: string }) {
+  return (
+    <div className="pl-secret flex flex-col gap-2">
+      <div className="flex items-center justify-between"><b className="text-sm">{title}</b><Icon name="key" /></div>
+      <div className="pl-payload break-all select-all">{value}</div>
+      <div className="pl-cap">{note}</div>
+      <CopyButton value={value} />
+    </div>
+  );
+}

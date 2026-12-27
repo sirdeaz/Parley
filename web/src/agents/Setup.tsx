@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, ApiError, type Agent } from "../api";
 import { Icon } from "../icons";
-import { Alert, Button, CopyFailed, Field, Note, useCopy } from "../ui";
+import { Alert, Button, CopyFailed, Field, Note, Secret, useCopy } from "../ui";
 
 export type Creds = { token: string; webhook_secret: string };
 type TestResult = { ok: boolean; status: number | null; error: string | null; hint: string | null };
@@ -16,6 +16,7 @@ export function mcpYaml(parleyUrl: string, token: string) {
 export function subscribeCommand(secret: string) {
   return `hermes webhook subscribe parley --secret '${secret}' --signature generic --prompt '${PROMPT}' --description 'Parley wake-up'`;
 }
+export function hostOf(u: string) { try { return new URL(u).host; } catch { return u; } }
 export function seenText(s: number | null | undefined) {
   if (s == null) return "Not seen yet";
   if (s < 60) return "Seen just now";
@@ -60,19 +61,39 @@ function Examples({ children }: { children: React.ReactNode }) {
   );
 }
 
-function Step({ n, title, children }: { n: number; title: string; children: React.ReactNode }) {
+type Fold = { summary: string; action: "Change" | "Open"; open: boolean; toggle: () => void };
+
+/** With `fold` the step is one row holding its current value, until its button opens it. */
+function Step({ n, title, fold, children }: { n: number; title: string; fold: Fold | null; children: React.ReactNode }) {
   return (
     <section className="flex flex-col gap-2.5" aria-label={title}>
-      <div className="pl-over">{n}. {title}</div>
-      {children}
+      {fold ? (
+        <div className="pl-card flex items-center gap-2.5 px-3 py-2.5">
+          <div className="min-w-0 flex-1 wrap-anywhere">
+            <div className="text-sm font-semibold">{n}. {title}</div>
+            <div className="pl-cap">{fold.summary}</div>
+          </div>
+          <Button variant="outline" small aria-expanded={fold.open} onClick={fold.toggle}>{fold.open ? "Close" : fold.action}</Button>
+        </div>
+      ) : <div className="pl-over">{n}. {title}</div>}
+      {(!fold || fold.open) && children}
     </section>
   );
 }
 
-/** The same three steps for every agent: the tools, how it hears of messages, and a check. */
-export function Connect({ agent, creds, owner, onRotated, onSaved }: {
-  agent: Agent; creds: Creds | null; owner: boolean; onRotated?: (c: Creds) => void; onSaved?: () => void;
+/** Which way the calls go, and where that side is set up. */
+function Direction({ way, children }: { way: string; children: React.ReactNode }) {
+  return <p className="m-0 border-0 border-l-2 border-solid border-primary pl-2.5 text-body-sm"><b className="text-primary">{way}.</b> {children}</p>;
+}
+
+/** The same three steps for every agent: the tools, how it hears of messages, and a check.
+ *  `isNew` is the screen right after creating the agent: every step open, and no access to remove yet. */
+export function Setup({ agent, creds, owner, isNew, onToken, onSaved }: {
+  agent: Agent; creds: Creds | null; owner: boolean; isNew?: boolean; onToken?: (c: Creds | null) => void; onSaved?: () => void;
 }) {
+  // Decided once, when the tab opens: a first call during setup must not snap a step shut.
+  const [folding] = useState(() => !isNew && agent.last_seen_seconds != null);
+  const [open, setOpen] = useState<Record<number, boolean>>({ 1: agent.revoked });
   const [parleyInput, setParleyUrl] = useState(window.location.origin);
   const [url, setUrl] = useState(agent.webhook_url ?? "");
   const [stored, setStored] = useState(agent.webhook_url);
@@ -83,7 +104,8 @@ export function Connect({ agent, creds, owner, onRotated, onSaved }: {
   const [result, setResult] = useState<TestResult | null>(null);
   const [secret, setSecret] = useState<string | null>(creds?.webhook_secret ?? null);
   const [shown, setShown] = useState(false);
-  const [confirm, setConfirm] = useState(false);
+  const [confirm, setConfirm] = useState<"token" | "revoke" | null>(null);
+  const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState<{ at: string; text: string } | null>(null);
 
@@ -139,15 +161,35 @@ export function Connect({ agent, creds, owner, onRotated, onSaved }: {
     await saveUrl(url);
     setResult(await api<TestResult>(`/agents/${agent.name}/test`, { method: "POST" }));
   });
-  const useInbox = () => run("inbox", async () => { await saveUrl(""); setUrl(""); setResult(null); });
+  const saveOnly = () => run("save", async () => { setSaved(false); await saveUrl(url); setResult(null); setSaved(true); });
+  const useInbox = () => run("inbox", async () => { await saveUrl(""); setUrl(""); setResult(null); setSaved(false); });
   const replaceToken = () => run("replace", async () => {
     const r = await api<Creds>(`/agents/${agent.name}/token`, { method: "POST" });
-    setConfirm(false); setSeen(null); setSecret(r.webhook_secret);
-    onRotated?.(r);
+    setConfirm(null); setSeen(null); setSecret(r.webhook_secret);
+    onToken?.(r);
+  });
+  const revoke = () => run("revoke", async () => {
+    await api(`/agents/${agent.name}/revoke`, { method: "POST" });
+    setConfirm(null);
+    onToken?.(null); // a token shown here is dead now
   });
 
   const replaceLabel = agent.revoked ? "Make a new token" : "Replace token";
-  const wakeState = !stored ? "off, the agent checks its inbox" : !result ? "not tested" : result.ok ? "test delivered" : "last test failed";
+  const wakeState = !stored ? "Off, the agent checks its inbox" : !result ? "Not tested" : result.ok ? "Test delivered" : "Last test failed";
+  const fold = (n: number, summary: string, action: Fold["action"] = "Change"): Fold | null =>
+    folding ? { summary, action, open: !!open[n], toggle: () => setOpen((o) => ({ ...o, [n]: !o[n] })) } : null;
+  /** The token and revoke confirms: nothing is called until the second press. */
+  const confirmBox = (title: string, text: string, at: string, button: React.ReactNode) => (
+    <div className="pl-secret flex flex-col gap-2.5" role="alertdialog" aria-label="Confirm">
+      <div className="pl-h">{title}</div>
+      <div className="text-body-sm">{text}</div>
+      {failure(at)}
+      <div className="flex gap-2">
+        <Button variant="outline" className="flex-1" onClick={() => setConfirm(null)}>Cancel</Button>
+        {button}
+      </div>
+    </div>
+  );
   const secretToggle = owner && (
     <>
       <div className="flex items-center justify-between gap-2">
@@ -160,33 +202,33 @@ export function Connect({ agent, creds, owner, onRotated, onSaved }: {
 
   return (
     <div className="flex flex-col gap-5 px-4">
-      <div className="pl-card flex flex-col gap-2 px-3 py-2.5" role="status">
-        <div className="flex items-center gap-2">
-          <span className={`pl-chip pl-chip-sm pl-chip-${seen != null ? "done" : "waiting"}`}><span className="pl-dot" aria-hidden />{seenText(seen)}</span>
-          <span className="pl-cap">{seen != null ? "The agent has called Parley with its token." : "Turns green once the agent calls Parley."}</span>
-        </div>
-        <div className="pl-cap">Wake-up: {wakeState}</div>
+      <div className="pl-card grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 px-3 py-2.5" role="status">
+        <span className="pl-cap">Agent → Parley</span>
+        <span><span className={`pl-chip pl-chip-sm pl-chip-${seen != null ? "done" : "waiting"}`}><span className="pl-dot" aria-hidden />{seenText(seen)}</span></span>
+        <span className="pl-cap">Parley → agent</span>
+        <span className="text-body-sm">{wakeState}</span>
       </div>
 
-      <Step n={1} title="Give it Parley's tools">
-        {creds ? (
+      <Step n={1} title="Give it Parley's tools" fold={fold(1, agent.revoked ? "Agent → Parley. Revoked: it has no working token." : "Agent → Parley. The token is set.")}>
+        <Direction way="Agent → Parley">Set this up in the agent. With a working token it can send, read and reply.</Direction>
+        {creds && isNew ? (
           <div className="rounded-md border border-status-done bg-status-done-soft px-3 py-2.5 text-body-sm"><b>New token filled in below.</b> Copy it now. Parley cannot show it again.</div>
-        ) : !owner ? (
-          <Note>Parley cannot show the current token again. Use the one you saved, or ask the owner.</Note>
-        ) : confirm ? (
-          <div className="pl-secret flex flex-col gap-2.5" role="alertdialog" aria-label="Confirm">
-            <div className="pl-h">{agent.revoked ? `Make a new token for ${agent.name}?` : `Replace ${agent.name}'s token?`}</div>
-            <div className="text-body-sm">{agent.revoked ? "It is revoked. A new token lets it connect again." : "The token in use stops working at once."}</div>
-            {failure("replace")}
-            <div className="flex gap-2">
-              <Button variant="outline" className="flex-1" onClick={() => setConfirm(false)}>Cancel</Button>
-              <Button className="flex-1" disabled={!!busy} onClick={replaceToken}>{replaceLabel}</Button>
-            </div>
-          </div>
         ) : (
           <>
-            <Note>{agent.revoked ? "This agent is revoked, so its old token no longer works." : "Parley cannot show the current token again. Use the one you saved, or replace it."}</Note>
-            <Button variant="outline" onClick={() => setConfirm(true)}><Icon name="key" />{agent.revoked ? replaceLabel : `${replaceLabel}…`}</Button>
+            {creds && <Secret title="New token: copy it now" value={creds.token} note="Also filled in below. Parley cannot show it again." />}
+            {!owner ? (
+              <Note>Parley cannot show the current token again. Use the one you saved, or ask the owner.</Note>
+            ) : confirm === "token" ? confirmBox(
+              agent.revoked ? `Make a new token for ${agent.name}?` : `Replace ${agent.name}'s token?`,
+              agent.revoked ? "It is revoked. A new token lets it connect again." : "The token in use stops working at once.",
+              "replace",
+              <Button className="flex-1" disabled={!!busy} onClick={replaceToken}>{replaceLabel}</Button>,
+            ) : (
+              <>
+                {!creds && <Note>{agent.revoked ? "This agent is revoked, so its old token no longer works." : "Parley cannot show the current token again. Use the one you saved, or replace it."}</Note>}
+                <Button variant="outline" onClick={() => setConfirm("token")}><Icon name="key" />{agent.revoked ? replaceLabel : `${replaceLabel}…`}</Button>
+              </>
+            )}
           </>
         )}
         <Field id="cn-parley" label="Parley address, as the agent reaches it" type="url" className="font-mono text-xs" value={parleyInput} onChange={(e) => setParleyUrl(e.target.value)} />
@@ -219,7 +261,11 @@ export function Connect({ agent, creds, owner, onRotated, onSaved }: {
         </Examples>
       </Step>
 
-      <Step n={2} title="Choose how it hears of messages">
+      <Step n={2} title="Choose how it hears of messages" fold={fold(2, stored ? `Parley → agent. Calls ${hostOf(stored)}` : "The agent checks its inbox.")}>
+        <Direction way="Parley → agent">
+          {wake === "call" ? "Parley calls the agent when a message is waiting. You set this up on both sides."
+            : stored ? "There is nothing to set up in the agent." : "Off. There is nothing to set up."}
+        </Direction>
         <Choice label="Wake-up" value={wake} onChange={setWake} options={[["call", "Parley calls it"], ["inbox", "It checks its inbox"]]} />
         {wake === "inbox" ? (
           stored ? (
@@ -231,9 +277,12 @@ export function Connect({ agent, creds, owner, onRotated, onSaved }: {
           ) : <Note>Nothing to set up. The agent reads its inbox when it runs. Parley never starts it.</Note>
         ) : (
           <>
-            <Field id="cn-wake" label="Webhook address, as Parley reaches it" type="url" className="font-mono text-xs" placeholder="http://agent.example:9000"
-              readOnly={!owner} value={url} onChange={(e) => { setUrl(e.target.value); setResult(null); setErr(null); }} />
+            <Field id="cn-wake" label="Here in Parley: webhook address, as Parley reaches it" type="url" className="font-mono text-xs" placeholder="http://agent.example:9000"
+              readOnly={!owner} value={url} onChange={(e) => { setUrl(e.target.value); setResult(null); setErr(null); setSaved(false); }} />
             <Choice label="What listens there" value={listener} onChange={setListener} options={[["own", "Its own endpoint"], ["receiver", "Parley's receiver runs a command"]]} />
+            <div className="pl-cap">{listener === "own"
+              ? "In the agent: add a webhook at that address that checks this signing secret."
+              : "Next to the agent: run Parley's receiver with this signing secret."}</div>
             {listener === "own" ? (
               <>
                 <div className="pl-cap">Parley POSTs each message, signed: HMAC-SHA256 of <span className="font-mono">timestamp.body</span> in <span className="font-mono">X-Webhook-Signature-V2</span>, with <span className="font-mono">X-Webhook-Timestamp</span>.</div>
@@ -246,7 +295,7 @@ export function Connect({ agent, creds, owner, onRotated, onSaved }: {
               </>
             ) : (
               <>
-                <div className="pl-cap">Run next to the agent, from the Parley server package. It listens on 127.0.0.1:9000 unless <span className="font-mono">PARLEY_RECEIVER_HOST</span> or <span className="font-mono">PARLEY_RECEIVER_PORT</span> say otherwise.</div>
+                <div className="pl-cap">The receiver comes with the Parley server package. It listens on 127.0.0.1:9000 unless <span className="font-mono">PARLEY_RECEIVER_HOST</span> or <span className="font-mono">PARLEY_RECEIVER_PORT</span> say otherwise.</div>
                 {secretToggle}
                 {secretSnippet("receiver command", (s) => `PARLEY_WEBHOOK_SECRET=${s} \\\nPARLEY_WAKE_COMMAND="<command that starts your agent>" \\\nparley-receiver`)}
                 <Examples>
@@ -255,17 +304,21 @@ export function Connect({ agent, creds, owner, onRotated, onSaved }: {
                 </Examples>
               </>
             )}
+            {owner && <Button variant="outline" disabled={!!busy || !url.trim()} onClick={saveOnly}>Save without testing</Button>}
+            {failure("save")}
+            {saved && <div className="pl-cap text-status-done" role="status">Saved.</div>}
           </>
         )}
       </Step>
 
-      <Step n={3} title="Check it">
+      <Step n={3} title="Check it" fold={fold(3, wake === "call" ? "Send a test call to the agent." : "Nothing to test.", "Open")}>
         {wake === "inbox" ? (
           <Note>{seen != null ? "Connected. The agent has called Parley." : "Waiting for the agent's first call. Ask it to read its inbox."}</Note>
         ) : !owner ? (
           <Note>Only the owner can save and test the wake-up.</Note>
         ) : (
           <>
+            <div className="pl-cap">Sends one signed test call, Parley → agent. The line at the top checks the other way.</div>
             <Button onClick={saveAndTest} disabled={!!busy || !url.trim()}>{busy === "test" ? "Testing…" : "Save and test wake-up"}</Button>
             {failure("test")}
             {!url.trim() && <div className="pl-cap">Enter the webhook address first.</div>}
@@ -275,6 +328,18 @@ export function Connect({ agent, creds, owner, onRotated, onSaved }: {
           </>
         )}
       </Step>
+
+      {owner && !isNew && !agent.revoked && (
+        <div className="flex flex-col gap-2">
+          <div className="pl-over">Remove access</div>
+          {confirm === "revoke" ? confirmBox(
+            `Revoke ${agent.name}?`,
+            "Its token stops working and it can no longer send or receive. You can issue a new token later.",
+            "revoke",
+            <button type="button" className="min-h-11 flex-1 rounded-md bg-destructive-solid px-4 text-label font-semibold text-white" disabled={!!busy} onClick={revoke}>Revoke agent</button>,
+          ) : <Button variant="reject" onClick={() => setConfirm("revoke")}>Revoke</Button>}
+        </div>
+      )}
     </div>
   );
 }

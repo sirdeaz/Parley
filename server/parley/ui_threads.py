@@ -126,7 +126,7 @@ def agent_view(a: Agent) -> dict:
 def clean_url(url: str | None) -> str | None:
     url = (url or "").strip() or None
     if url and not re.match(r"^https?://[^\s]+$", url):
-        raise HTTPException(422, "Webhook URL must start with http:// or https://")
+        raise HTTPException(422, "Webhook address must start with http:// or https://")
     return url
 
 
@@ -205,9 +205,9 @@ def test_webhook(name: str, _: User = Depends(auth.owner_only), s: Session = Dep
     """Send one signed ping to the agent's webhook now and say plainly what happened."""
     a = _agent(s, name)
     if not a.webhook_url:
-        raise HTTPException(422, "Set a webhook URL first (agents without one read their inbox instead).")
+        raise HTTPException(422, "Set a webhook address first (agents without one read their inbox instead).")
     body = json.dumps({"id": "msg_test", "thread_id": "thr_test", "parent_id": None, "from": "parley", "to": a.name,
-                       "intent": "parley.test", "payload": {"note": "Connection test from Parley. Nothing to do."}}).encode()
+                       "intent": "parley.test", "payload": {"note": "Test call from Parley. Nothing to do."}}).encode()
     try:
         r = httpx.post(a.webhook_url, content=body, timeout=8, headers=signed_headers(a.webhook_secret, body))
     except httpx.ConnectError as e:
