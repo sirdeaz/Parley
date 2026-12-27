@@ -1,12 +1,13 @@
 """One retention policy for threads, messages, files and logs (spec 3.4)."""
 import logging
+import time
 from datetime import timedelta, timezone
 
 from sqlmodel import Session, delete, select
 
 from . import settings
 from .auth_models import AuthEvent, OneTimeToken, UserSession, utcnow
-from .models import Attachment, Event, Message, Thread
+from .models import Attachment, Event, EventSubscription, Message, Thread
 from .storage import attachment_path
 
 log = logging.getLogger("parley")
@@ -33,6 +34,7 @@ def purge(s: Session, days: int | None = None) -> dict:
         attachment_path(att.id).unlink(missing_ok=True)
         s.delete(att)
         counts["attachments"] += 1
+    s.exec(delete(EventSubscription).where(EventSubscription.expires <= time.time()))
     s.exec(delete(Event).where(Event.at < cutoff))
     s.exec(delete(AuthEvent).where(AuthEvent.at < cutoff_naive))
     now = utcnow()

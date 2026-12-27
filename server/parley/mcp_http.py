@@ -9,13 +9,14 @@ import contextvars
 import json
 import threading
 
-from fastapi import BackgroundTasks, HTTPException
+from fastapi import BackgroundTasks, HTTPException, Request
+from starlette.responses import JSONResponse
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.concurrency import run_in_threadpool
 from sqlmodel import Session, select
 
-from . import api
+from . import api, dots
 from .agents import hash_token, mark_seen
 from .db import get_engine
 from .mcp_server import build
@@ -102,7 +103,58 @@ class Gate:
             return await send({"type": "http.response.body", "body": body})
         await run_in_threadpool(mark_seen, agent_id)  # it can wait on the database lock
         CALLER.set(name)
-        await self.inner(scope, receive, send)
+        if scope["method"] != "POST":
+            return await self.inner(scope, receive, send)
+
+        # The SDK handles tools and protocol negotiation but lacks MCP Events.
+        request = Request(scope, receive)
+        body = await request.body()
+        try:
+            packet = json.loads(body)
+        except (ValueError, RecursionError):
+            packet = None
+        method = packet.get("method") if isinstance(packet, dict) else None
+        if method in ("events/list", "events/subscribe", "events/unsubscribe"):
+            if packet.get("jsonrpc") != "2.0" or type(packet.get("id")) not in (str, int):
+                return await JSONResponse({"jsonrpc": "2.0", "id": None, "error": {
+                    "code": -32600, "message": "Invalid request"}}, 400)(scope, receive, send)
+            result = await run_in_threadpool(dots.rpc, agent_id, hash_token(token), method, packet.get("params", {}))
+            response = JSONResponse({"jsonrpc": "2.0", "id": packet["id"], **result})
+            return await response(scope, receive, send)
+
+        async def replay():
+            nonlocal body
+            if body is None:
+                return await receive()
+            chunk, body = body, None
+            return {"type": "http.request", "body": chunk}
+
+        if method not in ("initialize", "server/discover"):
+            return await self.inner(scope, replay, send)
+
+        # Preserve the SDK's negotiated version, response headers and errors.
+        chunks = []
+        start = {}
+
+        async def advertise(message):
+            if message["type"] == "http.response.start":
+                start.update(message)
+                return
+            chunks.append(message.get("body", b""))
+            if message.get("more_body"):
+                return
+            data = b"".join(chunks)
+            if start["status"] == 200:
+                reply = json.loads(data)
+                if "capabilities" in reply.get("result", {}):
+                    reply["result"]["capabilities"]["events"] = {}
+                    data = json.dumps(reply).encode()
+                    start["headers"] = [(k, v) for k, v in start["headers"] if k != b"content-length"]
+                    start["headers"].append((b"content-length", str(len(data)).encode()))
+            await send(start)
+            await send({"type": "http.response.body", "body": data})
+
+        await self.inner(scope, replay, advertise)
 
 
 gate = Gate()

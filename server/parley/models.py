@@ -99,3 +99,15 @@ class Attachment(SQLModel, table=True):
 class Setting(SQLModel, table=True):
     key: str = Field(primary_key=True)
     value: str
+
+
+class EventSubscription(SQLModel, table=True):
+    id: str = Field(primary_key=True)
+    agent_id: str = Field(index=True)
+    token_hash: str
+    url: str
+    secret: str
+    expires: float
+    verified: float
+    previous: str | None = None
+    rotated: float = 0

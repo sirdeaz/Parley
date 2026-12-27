@@ -8,7 +8,7 @@ import time
 import httpx
 from sqlmodel import Session
 
-from . import settings
+from . import dots, settings
 from .db import get_engine
 from .models import Agent, Event, Message, Thread, now
 from sqlmodel import select
@@ -68,6 +68,8 @@ def deliver(message_id: str, client: httpx.Client | None = None) -> None:
             agent = s.exec(select(Agent).where(Agent.name == m.recipient)).first()
             if m.state != "pending":
                 return
+            if agent and not agent.revoked:
+                dots.notify(agent.id, m, retries(s), backoff)
             if not agent or not agent.webhook_url:
                 return  # pull-only agent: it reads its inbox
             body = json.dumps(_payload(m)).encode()
