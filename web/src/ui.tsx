@@ -1,5 +1,6 @@
 // Parley design system primitives (shadcn-style, restyled with the Parley tokens).
-import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode } from "react";
+import { useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react";
+import { Icon } from "./icons";
 
 type Variant = "primary" | "outline" | "ghost" | "reject";
 const variants: Record<Variant, string> = {
@@ -46,6 +47,41 @@ export function Note({ children, role }: { children: ReactNode; role?: string })
 
 export function Code({ children }: { children: ReactNode }) {
   return <div className="break-all rounded-sm border border-border bg-code-bg px-3 py-2 font-mono text-xs/[18px] text-foreground">{children}</div>;
+}
+
+/** navigator.clipboard is absent over plain HTTP away from localhost; the deprecated execCommand still copies there. */
+async function copyText(value: string) {
+  try { await navigator.clipboard.writeText(value); return true; } catch { /* the older way, below */ }
+  const back = document.activeElement as HTMLElement | null;
+  const box = document.createElement("textarea");
+  box.value = value;
+  box.readOnly = true; // keeps a phone's keyboard down
+  box.className = "fixed top-0 opacity-0";
+  document.body.append(box);
+  box.select();
+  try { return document.execCommand("copy"); } catch { return false; } finally { box.remove(); back?.focus(); }
+}
+
+/** `copied` is null until a copy of `of` was tried, so a new value never reads as already copied. */
+export function useCopy(of: string) {
+  const [last, setLast] = useState<{ of: string; ok: boolean } | null>(null);
+  const copied = last?.of === of ? last.ok : null;
+  return [copied, async (value: string) => setLast({ of, ok: await copyText(value) })] as const;
+}
+
+export function CopyFailed({ next = "Select the text and copy it." }: { next?: string }) {
+  return <div className="pl-cap" role="status">Copying did not work in this browser. {next}</div>;
+}
+
+/** Full-width copy button for a value shown above it. */
+export function CopyButton({ value, label = "Copy" }: { value: string; label?: string }) {
+  const [copied, copy] = useCopy(value);
+  return (
+    <>
+      <Button onClick={() => copy(value)}><Icon name="copy" />{copied ? "Copied" : label}</Button>
+      {copied === false && <CopyFailed />}
+    </>
+  );
 }
 
 export function Logo() {

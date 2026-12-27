@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { api, ApiError, type Agent, type AgentMode, type Me } from "../api";
 import { Icon } from "../icons";
 import { hueFor } from "../parts";
-import { Alert, Button, Field } from "../ui";
+import { Alert, Button, CopyButton, Field } from "../ui";
 import { Connect, type Creds } from "./Connect";
 
 const MODES: { id: AgentMode; label: string; icon: "lock" | "hand" | "zap"; line: string }[] = [
@@ -18,18 +18,13 @@ function ModeChip({ agent }: { agent: Agent }) {
   return <span className={`pl-chip pl-chip-sm pl-chip-${tone}`}><Icon name={m.icon} />{agent.approval_mode === "ask_types" ? "Ask" : m.label}</span>;
 }
 
-async function copy(text: string) {
-  try { await navigator.clipboard.writeText(text); } catch { /* clipboard blocked: the value stays selectable */ }
-}
-
 function Secret({ title, value, note }: { title: string; value: string; note: string }) {
-  const [done, setDone] = useState(false);
   return (
     <div className="pl-secret flex flex-col gap-2">
       <div className="flex items-center justify-between"><b className="text-sm">{title}</b><Icon name="key" /></div>
       <div className="pl-payload break-all select-all">{value}</div>
       <div className="pl-cap">{note}</div>
-      <Button onClick={async () => { await copy(value); setDone(true); }}><Icon name="copy" />{done ? "Copied" : "Copy"}</Button>
+      <CopyButton value={value} />
     </div>
   );
 }
