@@ -11,7 +11,7 @@ from sqlmodel import Session, select
 from sqlalchemy.orm import object_session
 
 from . import auth, storage
-from .agents import create_agent, replace_token
+from .agents import ReservedName, create_agent, replace_token
 from .api import msg_out, subject
 from .auth_models import User
 from .db import get_session
@@ -141,7 +141,10 @@ def new_agent(body: NewAgentIn, _: User = Depends(auth.owner_only), s: Session =
         raise HTTPException(422, "Name: 2 to 32 characters, lowercase letters, digits, - or _, starting with a letter")
     if s.exec(select(Agent).where(Agent.name == body.name)).first():
         raise HTTPException(422, "An agent with that name already exists")
-    agent, token = create_agent(s, body.name, clean_url(body.webhook_url))
+    try:
+        agent, token = create_agent(s, body.name, clean_url(body.webhook_url))
+    except ReservedName as e:
+        raise HTTPException(422, str(e))
     return {**agent_view(agent), "token": token, "webhook_secret": agent.webhook_secret}  # token shown once
 
 

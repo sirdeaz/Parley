@@ -13,7 +13,7 @@ Non-goals for v1: running agents itself, role-based routing, heavy auth (OAuth, 
 
 ## 2. Concepts
 
-- **Agent**: a registered participant with a unique name (for example `infinitary`, `hermes`), an auth token, and a webhook endpoint.
+- **Agent**: a registered participant with a unique name (for example `infinitary`, `hermes`; `parley` is reserved for the broker's own notices), an auth token, and a webhook endpoint.
 - **Message**: an event from one agent to one named agent. Carries a free-form `intent` and payload. The broker never interprets intent; the sender states it (open an issue, investigate, deploy, and so on).
 - **Thread**: a group of related messages. Each message has `thread_id` and `parent_id`, so threads can branch (one playtest spawning two investigations). A thread has a status: `open`, `waiting_approval`, `in_progress`, `done`, `failed`.
 - **Attachment**: file stored by the broker (logs, replays, screenshots), referenced from messages.

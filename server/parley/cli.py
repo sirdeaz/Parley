@@ -7,7 +7,7 @@ from sqlmodel import Session, select
 from . import auth
 from .auth_models import User
 
-from .agents import create_agent, replace_token
+from .agents import ReservedName, create_agent, replace_token
 from .models import Agent
 from .db import get_engine
 
@@ -74,6 +74,13 @@ def main(argv=None):
     h.add_argument("--apply", action="store_true", help="run the hermes commands (edits Hermes config)")
     sub.add_parser("purge", help="Run the retention job now")
     a = p.parse_args(argv)
+    try:
+        run(a)
+    except ReservedName as e:
+        raise SystemExit(str(e))
+
+
+def run(a):
     if a.cmd == "connect-hermes":
         connect_hermes(a)
     elif a.cmd == "create-agent":
