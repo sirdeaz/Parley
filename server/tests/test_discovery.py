@@ -8,6 +8,7 @@ The captain's choices: an agent sees only the messages it sent or received; appr
 import asyncio
 import json
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
@@ -17,7 +18,7 @@ from sqlmodel import Session, select
 from parley import auth, db
 from parley.agents import create_agent
 from parley.auth_models import SetupCode
-from parley.delivery import verify
+from parley.delivery import deliver, verify
 from parley.mcp_server import Broker, build
 from parley.models import Agent, Message
 
@@ -340,3 +341,101 @@ def test_a_note_that_cannot_be_delivered_stays_in_the_inbox_and_makes_no_other(w
     world.tool("hermes", "ack_message", message_id=note["id"])
     assert world.tool("hermes", "read_inbox") == []
     assert world.ui.get("/api/ui/deliveries").json() == []  # nothing retries a note that was read
+
+
+# The captain's approved rule: the agent that started a thread closes it once it has what it asked for.
+def test_the_asker_is_reminded_to_close_when_it_takes_an_answer(world):
+    asked = world.tool("hermes", "send_message", to="forge", intent="investigate")
+    tid = asked["thread_id"]
+    # the other agent gets no reminder for the request
+    assert "next" not in world.tool("forge", "ack_message", message_id=asked["id"])
+    answer = world.tool("forge", "send_message", to="hermes", intent="result", parent_id=asked["id"])
+    assert world.tool("hermes", "ack_message", message_id=answer["id"])["next"] == (
+        "If this settles your request, mark the thread done with set_thread_status.")
+
+    late = world.tool("forge", "send_message", to="hermes", intent="more", parent_id=asked["id"])
+    world.tool("hermes", "set_thread_status", thread_id=tid, status="done")
+    assert "next" not in world.tool("hermes", "ack_message", message_id=late["id"])
+
+
+def test_no_reminder_for_parleys_own_notice(world):
+    held = world.tool("hermes", "send_message", to="infinitary", intent="deploy.production")
+    world.decide(held, "reject")
+    note = world.tool("hermes", "read_inbox")[0]
+    assert note["from"] == "parley"
+    assert "next" not in world.tool("hermes", "ack_message", message_id=note["id"])
+
+
+# Approved plan: agents can only set done, and a refused status says why.
+def test_an_agent_cannot_reopen_a_thread(world):
+    tid = world.tool("hermes", "send_message", to="forge", intent="ping")["thread_id"]
+    world.tool("hermes", "set_thread_status", thread_id=tid, status="done")
+    said = world.refusal("hermes", "set_thread_status", thread_id=tid, status="open")
+    assert "can only be 'done'" in said and "a new message in it puts it back in progress" in said
+    assert world.tool("hermes", "read_thread", thread_id=tid)["status"] == "done"
+
+
+# Approved plan: a new message in a done thread puts it back in progress; one needing approval shows waiting.
+def test_a_new_message_brings_a_done_thread_back(world, hook):
+    listener = hook()
+    world.set_agent("forge", webhook_url=listener.url)
+    asked = world.tool("hermes", "send_message", to="forge", intent="investigate")
+    tid = asked["thread_id"]
+    world.tool("hermes", "set_thread_status", thread_id=tid, status="done")
+    world.tool("hermes", "send_message", to="forge", intent="again", parent_id=asked["id"])
+    assert world.tool("forge", "read_thread", thread_id=tid)["status"] == "in_progress"
+    deadline = time.monotonic() + 5  # /mcp delivers on its own thread
+    while listener.intents() != ["investigate", "again"] and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert listener.intents() == ["investigate", "again"]
+
+    world.tool("hermes", "set_thread_status", thread_id=tid, status="done")
+    world.tool("hermes", "send_message", to="infinitary", intent="deploy.production", parent_id=asked["id"])
+    assert world.tool("hermes", "read_thread", thread_id=tid)["status"] == "waiting_approval"
+    # forge is no party to the held message, so the thread it reads stays done
+    assert world.tool("forge", "read_thread", thread_id=tid)["status"] == "done"
+    # and a later message to forge brings that filtered view back too
+    world.tool("hermes", "set_thread_status", thread_id=tid, status="done")
+    world.tool("hermes", "send_message", to="forge", intent="third", parent_id=asked["id"])
+    assert world.tool("forge", "read_thread", thread_id=tid)["status"] == "in_progress"
+    deadline = time.monotonic() + 5  # let the delivery finish before the listener goes away
+    while len(listener.calls) < 3 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert listener.intents()[-1] == "third"
+
+
+# Approved plan: Parley's own notices do not reopen a done thread, in either the full or a filtered view.
+@pytest.mark.parametrize("outcome", ["rejected", "not delivered"])
+def test_parleys_notices_leave_a_done_thread_done(world, hook, outcome):
+    first = world.tool("hermes", "send_message", to="forge", intent="investigate")
+    tid = first["thread_id"]
+    to = "infinitary" if outcome == "rejected" else "forge"  # infinitary holds it; forge has no webhook yet
+    message = world.tool("hermes", "send_message", to=to, intent="deploy.production", parent_id=first["id"])
+    # a message hermes is no party to makes Parley rebuild hermes' view from the events
+    world.tool("forge", "send_message", to="infinitary", intent="side", parent_id=first["id"])
+    world.tool("hermes", "set_thread_status", thread_id=tid, status="done")
+    if outcome == "rejected":
+        world.decide(message, "reject")
+    else:
+        world.set_agent("forge", webhook_url=hook(500).url)
+        deliver(message["id"])
+    assert world.tool("hermes", "read_inbox")[0]["from"] == "parley"
+    assert world.tool("hermes", "read_thread", thread_id=tid)["status"] == "done"
+
+
+# The captain's rule reaches every agent through the tools, on both MCP connections.
+def test_both_connections_state_who_closes_a_thread(world):
+    if world.connection == "parley-mcp":
+        server = build(Broker(world.http("hermes")))
+        said, tools = server.instructions, {t.name: t.description for t in asyncio.run(server.list_tools())}
+    else:
+        def rpc(method, params):
+            return world.ui.post("/mcp", headers={"Accept": "application/json, text/event-stream",
+                                                  "Authorization": f"Bearer {world.tokens['hermes']}"},
+                                 json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).json()["result"]
+        said = rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                  "clientInfo": {"name": "t", "version": "1"}})["instructions"]
+        tools = {t["name"]: t["description"] for t in rpc("tools/list", {})["tools"]}
+    assert "The agent that started a thread closes it" in said
+    assert "The agent that started a thread does this once it has what it asked for" in " ".join(
+        tools["set_thread_status"].split())

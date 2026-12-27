@@ -11,7 +11,9 @@ type TestResult = { ok: boolean; status: number | null; error: string | null; hi
 
 const PROMPT = "Parley message {id} from {from} in thread {thread_id} (intent: {intent}). Payload: {payload}. " +
   "Use your parley tools: call ack_message, do the work, then reply with send_message " +
-  "(to {from}, thread_id {thread_id}, parent_id {id}). read_inbox shows anything you missed.";
+  "(to {from}, thread_id {thread_id}, parent_id {id}). read_inbox shows anything you missed. " +
+  "If you started this thread and now have what you asked for, mark it done with set_thread_status; " +
+  "leave a thread another agent started for that agent to close.";
 
 export function mcpYaml(parleyUrl: string, token: string) {
   return `mcp_servers:\n  parley:\n    url: ${parleyUrl}/mcp\n    headers:\n      Authorization: "Bearer ${token}"\n`;

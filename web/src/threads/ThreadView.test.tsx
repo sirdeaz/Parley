@@ -74,4 +74,20 @@ describe("ThreadView", () => {
     expect(await screen.findByText("Approved by me@x.io")).toBeInTheDocument();
     expect(screen.getByText("rule: baseline strict")).toBeInTheDocument();
   });
+
+  // Approved plan: a person gets Mark done on every thread not already done, and no way to reopen.
+  it.each(["open", "waiting_approval", "in_progress", "failed"] as const)("lets a person mark an %s thread done", async (status) => {
+    const f = mockThread({ ...thread([msg("m1", null, "forge", "bosun", "task")]), status });
+    render(<ThreadView id="thr_1" onOpenApprovals={() => {}} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Mark done" }));
+    const post = f.mock.calls.find((c) => c[1]?.method === "POST");
+    expect(post?.[0]).toBe("/api/ui/threads/thr_1/done");
+  });
+
+  it("offers neither Mark done nor reopen on a done thread", async () => {
+    mockThread({ ...thread([msg("m1", null, "forge", "bosun", "task")]), status: "done" });
+    render(<ThreadView id="thr_1" onOpenApprovals={() => {}} />);
+    await screen.findByText("task text");
+    expect(screen.queryByRole("button", { name: /done|reopen/i })).not.toBeInTheDocument();
+  });
 });

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api, type ThreadDetail, type ThreadMsg } from "../api";
 import { Icon } from "../icons";
 import { Avatar, StatusChip, bytes, hhmm, hueFor } from "../parts";
-import { Button } from "../ui";
+import { Alert, Button } from "../ui";
 
 const SYSTEM = "parley";
 
@@ -140,12 +140,14 @@ function Nodes({ list, all, ctx }: { list: ThreadMsg[]; all: ThreadMsg[]; ctx: C
 export function ThreadView({ id, onBack, onOpenApprovals }: { id: string; onBack?: () => void; onOpenApprovals: () => void }) {
   const [t, setT] = useState<ThreadDetail | null>(null);
   const [missing, setMissing] = useState(false);
+  const [doneError, setDoneError] = useState("");
 
   const load = async () => {
     try { setT(await api<ThreadDetail>(`/threads/${id}`)); setMissing(false); } catch { setMissing(true); }
   };
   useEffect(() => {
     setT(null);
+    setDoneError("");
     load();
     const i = setInterval(load, 4000);
     return () => clearInterval(i);
@@ -153,6 +155,14 @@ export function ThreadView({ id, onBack, onOpenApprovals }: { id: string; onBack
 
   async function retry(messageId: string) {
     await api(`/messages/${messageId}/retry`, { method: "POST" });
+    load();
+  }
+
+  async function markDone() {
+    setDoneError("");
+    try { await api(`/threads/${id}/done`, { method: "POST" }); } catch (e) {
+      setDoneError(`Not marked done: ${(e as Error).message}`);
+    }
     load();
   }
 
@@ -166,9 +176,12 @@ export function ThreadView({ id, onBack, onOpenApprovals }: { id: string; onBack
         {onBack && <Button variant="ghost" className="-ml-3 w-11 !px-0 lg:hidden" aria-label="Back" onClick={onBack}><Icon name="back" size="lg" /></Button>}
         <div className="min-w-0 flex-1">
           <div className="truncate pl-h">{t.subject}</div>
-          <div className="mt-1 flex flex-wrap items-center gap-2"><StatusChip status={t.status} small /><span className="pl-cap">{t.from} → {t.to}</span></div>
+          <div className="mt-1 flex flex-wrap items-center gap-2"><StatusChip status={t.status} small /><span className="pl-cap">{t.from} → {t.to}</span>
+            {t.status !== "done" && <Button variant="outline" small className="ml-auto max-lg:min-h-11" onClick={markDone}>Mark done</Button>}
+          </div>
         </div>
       </div>
+      {doneError && <div className="px-4 pb-2"><Alert>{doneError}</Alert></div>}
       <div className="px-4 pb-6 pl-lanes"><Nodes list={roots} all={t.items} ctx={{ onRetry: retry, onOpenApprovals }} /></div>
     </div>
   );

@@ -58,7 +58,9 @@ def approve(s: Session, m: Message, user_email: str) -> None:
 def reject(s: Session, m: Message, user_email: str, reason: str | None) -> Message:
     m.state, m.approval, m.decided_by, m.decided_at = "rejected", "rejected", user_email, now()
     thread = s.get(Thread, m.thread_id)
-    thread.status, thread.updated_at = "open", now()
+    if thread.status != "done":  # Parley's notice does not reopen a closed thread
+        thread.status = "open"
+    thread.updated_at = now()
     _log(s, "approval.rejected", m, user_email, reason=reason)
     note = Message(thread_id=m.thread_id, parent_id=m.id, sender=SYSTEM, recipient=m.sender,
                    intent="approval.rejected", approval="auto", approval_rule="system",

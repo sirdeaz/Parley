@@ -21,6 +21,7 @@ router = APIRouter(prefix="/api/agent", tags=["agent"])
 HELD_NEXT = ("Held until a person approves it; do not send it again. A rejection or a failed delivery puts a note "
              "in your inbox and calls your webhook if you have one. Approval does not notify you: "
              "list_threads shows it.")
+CLOSE_NEXT = "If this settles your request, mark the thread done with set_thread_status."
 WAITING_ON = ("you", "them", "approval")
 
 
@@ -88,6 +89,8 @@ def send(body: SendIn, background: BackgroundTasks, agent: Agent = Depends(curre
     m = Message(thread_id=thread.id, parent_id=body.parent_id, sender=agent.name, recipient=body.to,
                 intent=body.intent, payload_json=json.dumps(body.payload))
     thread.updated_at = m.created_at  # exactly, so a view that skips hidden messages lands on the same time
+    if thread.status == "done":  # before the approval check, which may turn it into waiting_approval
+        thread.status = "in_progress"
     s.add(m)
     s.flush()
     for att_id in body.attachments:
@@ -129,6 +132,10 @@ def ack(message_id: str, agent: Agent = Depends(current_agent), s: Session = Dep
         log(s, "message.acked", agent.name, m.thread_id, m.id)
         s.commit()
         s.refresh(m)
+    if m.sender not in (agent.name, SYSTEM):
+        every, mine = thread_messages(s, m.thread_id, agent.name)
+        if every[0].sender == agent.name and thread_state(s, s.get(Thread, m.thread_id), every, mine)[0] != "done":
+            return {**agent_msg(m, s), "next": CLOSE_NEXT}
     return agent_msg(m, s)
 
 
@@ -248,9 +255,10 @@ class StatusIn(BaseModel):
 @router.post("/threads/{thread_id}/status")
 def set_status(thread_id: str, body: StatusIn, agent: Agent = Depends(current_agent),
                s: Session = Depends(get_session)):
-    """A participant can mark a thread done, or reopen it. The broker sets the other statuses itself."""
-    if body.status not in ("done", "open"):
-        raise HTTPException(422, "status must be 'done' or 'open'")
+    """A participant can mark a thread done. The broker sets the other statuses itself."""
+    if body.status != "done":
+        raise HTTPException(422, "status can only be 'done': a thread is not reopened by hand, "
+                                 "a new message in it puts it back in progress")
     t = s.get(Thread, thread_id)
     if not t or not thread_messages(s, thread_id, agent.name)[1]:
         raise HTTPException(404, "Unknown thread")

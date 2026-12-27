@@ -8,7 +8,7 @@ from sqlmodel import Session, select
 from parley import auth, cli, db
 from parley.agents import create_agent
 from parley.auth_models import SetupCode
-from parley.models import LastSeen
+from parley.models import Event, LastSeen
 from parley import delivery
 
 H = {"X-Parley-CSRF": "1"}
@@ -199,3 +199,19 @@ def test_no_agent_can_take_the_brokers_own_sender_name(env):
             cli.main(argv)
         assert "reserved" in str(e.value)
     assert [a["name"] for a in ui.get("/api/ui/agents").json()] == ["hermes", "infinitary"]
+
+
+# Approved plan: a person can mark a thread done, and the event says who did it.
+def test_a_person_marks_a_thread_done(env):
+    ui, agent, t = env
+    m = send(agent, t["infinitary"])
+    url = f"/api/ui/threads/{m['thread_id']}/done"
+    assert ui.post(url).status_code == 403  # no CSRF header
+    assert agent.post(url, headers={**t["hermes"], **H}).status_code == 401
+    assert ui.post(url, headers=H).json() == {"id": m["thread_id"], "status": "done"}
+    assert ui.post(url, headers=H).status_code == 200  # pressed twice, recorded once
+    with Session(db.get_engine()) as s:
+        events = s.exec(select(Event).where(Event.kind == "thread.status")).all()
+    assert [(e.actor, e.thread_id, e.data_json) for e in events] == [("o@x.io", m["thread_id"], '{"status": "done"}')]
+    assert agent.get(f"/api/agent/threads/{m['thread_id']}", headers=t["hermes"]).json()["status"] == "done"
+    assert ui.post("/api/ui/threads/thr_nope/done", headers=H).status_code == 404
