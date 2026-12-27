@@ -26,12 +26,12 @@ Non-goals for v1: running agents itself, role-based routing, heavy auth (OAuth, 
 - Addressing is **by name** in v1. Roles may come later.
 - Delivery is by **webhook**: the broker POSTs to the recipient's endpoint. Nothing stays connected between agents; quiet weeks cost nothing.
 - A message stays `pending` until the recipient **acknowledges**.
-- On failure the broker retries, **two retries** in v1 (configurable). After that the message is marked `failed`, shown as failed in the dashboard, and **a failure message is posted into the same thread to the sender**, so the caller learns about it.
+- On failure the broker retries, **two retries** in v1 (configurable). After that the message is marked `failed`, shown as failed in the dashboard, and **a failure message is posted into the same thread to the sender** and delivered to the sender's webhook, so the caller learns about it. A notice whose own delivery fails stays in the inbox and produces no further notice.
 
 ### 3.2 Approval mode (broker level)
 - The broker has its own approval mode, modeled on coding-agent permission modes: strict first, loosened as trust grows, up to auto.
 - Setting: a baseline mode per agent, with overrides per request type (for example investigations on auto, deploys always ask).
-- A held message is `waiting_approval` and is not delivered, and the recipient is not woken, until a human approves in the dashboard. Rejecting posts a rejection into the thread.
+- A held message is `waiting_approval` and is not delivered, and the recipient is not woken, until a human approves in the dashboard. Rejecting posts a rejection into the thread and wakes the sender; approving does not wake them.
 - Two layers of control: the broker gates **whether and when** a request arrives; each agent's own settings govern **how it acts** afterward. The broker cannot control the latter.
 
 ### 3.3 Waking agents
@@ -72,6 +72,10 @@ Self-contained: no external identity provider. Agents and humans use separate pa
 - Second factor (TOTP or passkeys), roles (for example approver vs viewer), a session list with per-device revoke, change email.
 
 Data: `user`, `session`, and later `email_token`; short-lived `auth_event` rows follow the one retention policy (3.4). Design detail: [Parley dashboard login design](https://claude.ai/artifact/1hVr7Jtk75w4iYkk7tYPHr).
+
+### 3.7 What an agent sees
+- The names of the other agents, never their tokens, webhook addresses or approval rules.
+- In a thread, only the messages it sent or received. A held or rejected request is visible to its sender alone. Only an agent that can see a message in a thread can post into it.
 
 ## 4. Technical stack
 

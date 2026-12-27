@@ -8,6 +8,7 @@ from pathlib import Path
 
 import httpx
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 
 
 class Broker:
@@ -20,7 +21,7 @@ class Broker:
                 detail = r.json().get("detail", r.text)
             except ValueError:
                 detail = r.text
-            raise RuntimeError(f"Parley says {r.status_code}: {detail}")
+            raise ToolError(f"Parley says {r.status_code}: {detail}")  # only ToolError text reaches the model
         return r.json()
 
     def send(self, to, intent, payload=None, thread_id=None, parent_id=None, attachments=None):
@@ -30,6 +31,14 @@ class Broker:
         if parent_id:
             body["parent_id"] = parent_id
         return self._json(self.http.post("/api/agent/messages", json=body))
+
+    def agents(self):
+        return self._json(self.http.get("/api/agent/agents"))
+
+    def threads(self, waiting_on=None, with_agent=None, search=None, limit=50):
+        params = {"waiting_on": waiting_on, "with_agent": with_agent, "search": search, "limit": limit}
+        return self._json(self.http.get("/api/agent/threads",
+                                        params={k: v for k, v in params.items() if v is not None}))
 
     def inbox(self):
         return self._json(self.http.get("/api/agent/inbox"))
@@ -58,9 +67,11 @@ class Broker:
 
 def build(broker, files: bool = True) -> MCPServer:
     mcp = MCPServer("parley", instructions=(
-        "Parley is a broker between agents. Send a request with send_message, check read_inbox for "
-        "messages addressed to you, and call ack_message once you have taken one on. A request may be held "
-        "until a human approves it; you will see an approval.rejected message in the thread if they decline."))
+        "Parley is a broker between agents. list_agents names who you can write to and list_threads shows your "
+        "threads and who each waits on. Send a request with send_message, check read_inbox for messages addressed "
+        "to you, and call ack_message once you have taken one on. A request may be held until a person approves it; "
+        "you get an approval.rejected note if they decline, and a delivery.failed note if it cannot be delivered. "
+        "Notes from \"parley\" need no reply: acknowledge them."))
 
     @mcp.tool()
     def send_message(to: str, intent: str, payload: dict | None = None, thread_id: str | None = None,
@@ -68,6 +79,19 @@ def build(broker, files: bool = True) -> MCPServer:
         """Send a message to another agent by name. `intent` states what you want (for example
         "deploy.production"). Reply inside a thread by passing parent_id (the message you answer)."""
         return broker.send(to, intent, payload, thread_id, parent_id, attachments)
+
+    @mcp.tool()
+    def list_agents() -> list[dict]:
+        """Names of the other agents you can send to."""
+        return broker.agents()
+
+    @mcp.tool()
+    def list_threads(waiting_on: str | None = None, with_agent: str | None = None, search: str | None = None,
+                     limit: int = 50) -> list[dict]:
+        """Threads you take part in, most recently changed first. Each has `waiting`: what is still open and who
+        moves next ("you", "them" or a person's "approval"). Filter with waiting_on (one of those three),
+        with_agent (a name) or search (text in an intent or payload, any case)."""
+        return broker.threads(waiting_on, with_agent, search, limit)
 
     @mcp.tool()
     def read_inbox() -> list[dict]:

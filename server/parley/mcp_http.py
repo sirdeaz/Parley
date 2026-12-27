@@ -10,6 +10,7 @@ import json
 import threading
 
 from fastapi import BackgroundTasks, HTTPException
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.concurrency import run_in_threadpool
 from sqlmodel import Session, select
@@ -31,11 +32,11 @@ class Direct:
         with Session(get_engine()) as s:
             agent = s.exec(select(Agent).where(Agent.name == CALLER.get(), Agent.revoked == False)).first()  # noqa: E712
             if not agent:
-                raise RuntimeError("Parley says 401: Invalid agent token")
+                raise ToolError("Parley says 401: Invalid agent token")
             try:
                 out = fn(*args, agent=agent, s=s, **({"background": background} if fn is api.send else {}))
             except HTTPException as e:
-                raise RuntimeError(f"Parley says {e.status_code}: {e.detail}")
+                raise ToolError(f"Parley says {e.status_code}: {e.detail}")
         for t in background.tasks:  # delivery retries sleep: never hold up the tool call
             threading.Thread(target=t.func, args=t.args, kwargs=t.kwargs, daemon=True).start()
         return out
@@ -43,6 +44,12 @@ class Direct:
     def send(self, to, intent, payload=None, thread_id=None, parent_id=None, attachments=None):
         return self._call(api.send, api.SendIn(to=to, intent=intent, payload=payload or {}, thread_id=thread_id,
                                                parent_id=parent_id, attachments=attachments or []))
+
+    def agents(self):
+        return self._call(api.list_agents)
+
+    def threads(self, waiting_on=None, with_agent=None, search=None, limit=50):
+        return self._call(api.list_threads, waiting_on, with_agent, search, limit)
 
     def inbox(self):
         return self._call(api.inbox)
