@@ -33,7 +33,7 @@ docker run -p 8000:8000 -v parley-data:/data \
   -e PARLEY_BASE_URL=https://parley.example parley
 ```
 
-The image builds the dashboard and serves it from the same FastAPI process, so `/` is the app and `/api/*` the API. Data (SQLite and attachments) lives in `/data`.
+The image builds the dashboard and serves it from the same FastAPI process, so `/` is the app and `/api/*` the API. After an update, a page left open says **Parley was updated** and offers **Reload**; it never reloads by itself. Data (SQLite and attachments) lives in `/data`.
 
 - **HTTPS is required.** Set `PARLEY_BASE_URL=https://...` behind a TLS proxy. For plain-HTTP local trials set `PARLEY_INSECURE_HTTP=1` (the dashboard warns loudly).
 - **First owner:** on first start the log prints `PARLEY SETUP CODE (one time): ...`. Open the app and use it to create the owner.

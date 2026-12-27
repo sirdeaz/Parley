@@ -2,13 +2,14 @@ import { useEffect, useState } from "react";
 import { api, ApiError, type AuthState, type Me } from "./api";
 import { NewPassword, ResetInfo, Setup, SignIn } from "./auth/AuthScreens";
 import { Shell } from "./Shell";
+import { UpdateNotice } from "./UpdateNotice";
 import { Alert, Logo } from "./ui";
 
 type View = "signin" | "setup" | "reset";
 
 function AuthShell({ children, insecure }: { children: React.ReactNode; insecure: boolean }) {
   return (
-    <div className="flex min-h-dvh flex-col bg-background text-foreground">
+    <div className="flex flex-1 flex-col bg-background text-foreground">
       {insecure && (
         <div role="status" className="border-b border-status-failed bg-status-failed-soft px-4 py-2 text-body-sm">
           <b>Not secure.</b> This server is on plain HTTP, so your sign-in cookie can be read on the network. Use it only for testing.
@@ -25,6 +26,11 @@ function AuthShell({ children, insecure }: { children: React.ReactNode; insecure
 }
 
 export function App() {
+  // Outside the screens, so switching or signing in never remounts it.
+  return <div className="flex min-h-dvh flex-col"><UpdateNotice /><Screens /></div>;
+}
+
+function Screens() {
   const [state, setState] = useState<AuthState | null>(null);
   const [me, setMe] = useState<Me | null>(null);
   const [view, setView] = useState<View>("signin");

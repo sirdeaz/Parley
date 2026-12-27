@@ -59,6 +59,7 @@ def web(path: str):
     if path.startswith("api/") or root is None:
         raise HTTPException(404)
     f = (root / path).resolve()
-    if path and f.is_file() and root.resolve() in f.parents:
+    if path not in ("", "index.html") and f.is_file() and root.resolve() in f.parents:
         return FileResponse(f)
-    return FileResponse(root / "index.html")
+    # Without this a browser may reuse its copy for a while, and open an old build.
+    return FileResponse(root / "index.html", headers={"Cache-Control": "no-cache"})
