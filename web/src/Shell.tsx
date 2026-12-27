@@ -100,9 +100,9 @@ export function Shell({ me, insecure, onSignedOut }: { me: Me; insecure: boolean
   const badge = (id: Tab) => (id === "approvals" && waiting > 0 ? <span className="pl-count pl-count-waiting">{waiting}</span> : null);
 
   return (
-    <div className="flex min-h-dvh flex-col bg-background text-foreground lg:grid lg:grid-cols-[var(--sidebar-width)_1fr]">
+    <div className="flex flex-1 flex-col bg-background text-foreground lg:grid lg:grid-cols-[var(--sidebar-width)_1fr]">
       {/* Desktop sidebar (>= 1024px) */}
-      <aside className="pl-side hidden lg:flex lg:min-h-dvh">
+      <aside className="pl-side hidden lg:flex">
         <div className="mb-2 px-2 pb-3"><Logo /></div>
         {SIDE.filter((t) => t.id !== "users" || me.is_owner).map((t) => (
           <button key={t.id} type="button" className={`pl-nav ${tab === t.id ? "on" : ""}`} aria-current={tab === t.id ? "page" : undefined} onClick={() => setTab(t.id)}>
