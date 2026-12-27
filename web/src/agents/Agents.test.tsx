@@ -2,6 +2,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Agent } from "../api";
+import { plainHttp } from "../test-clipboard";
 import { Agents } from "./Agents";
 
 const bosun: Agent = { name: "bosun", webhook_url: "https://bosun.lan:8443/hook", revoked: false, approval_mode: "strict", approval_rules: { "deploy.*": "ask" } };
@@ -120,11 +121,7 @@ describe("Agents", () => {
   it("copies the hidden signing secret where the browser has no clipboard, and keeps it hidden", async () => {
     const calls = mock({ "GET /api/ui/agents/bosun/secret": { webhook_secret: "whsec_S" } });
     const user = userEvent.setup();
-    // plain HTTP away from localhost: no clipboard API; jsdom has no execCommand of its own
-    vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("blocked"));
-    const selected: string[] = [];
-    let works = true;
-    document.execCommand = vi.fn(() => { selected.push((document.querySelector("textarea") as HTMLTextAreaElement).value); return works; });
+    const browser = plainHttp();
     render(<Agents me={owner} />);
     await user.click(await screen.findByText("bosun"));
     await user.click(screen.getByRole("tab", { name: "Connect" }));
@@ -132,12 +129,56 @@ describe("Agents", () => {
     const copy = screen.getByRole("button", { name: "Copy signing secret" });
     await user.click(copy);
     await waitFor(() => expect(copy).toHaveTextContent("Copied"));
-    expect(selected).toEqual(["whsec_S"]);
+    expect(browser.copied).toEqual(["whsec_S"]);
     expect(document.querySelector("textarea")).toBeNull();
-    works = false; // neither way works: say what to do, still without showing it
+    browser.refuses = true; // neither way works: say what to do, still without showing it
     await user.click(copy);
     expect(await screen.findByText(/Press Show, then select/)).toBeInTheDocument();
     expect(screen.getByLabelText("signing secret").textContent).toBe("whsec_••••••••");
+  });
+
+  // Ask: copy buttons really copy over plain HTTP and say when copying failed.
+  it("copies a new agent's token and signing secret over plain HTTP, and says when it cannot", async () => {
+    mock({ "POST /api/ui/agents": { ...bosun, name: "purser", token: "pty_SECRET", webhook_secret: "whsec_SIGN" } });
+    const user = userEvent.setup();
+    const browser = plainHttp();
+    render(<Agents me={owner} />);
+    await user.click(await screen.findByRole("button", { name: /Add/ }));
+    await user.type(screen.getByLabelText("Name"), "purser");
+    await user.click(screen.getByRole("button", { name: "Create agent" }));
+    const [token, secret] = await screen.findAllByRole("button", { name: "Copy" });
+    await user.click(token);
+    await user.click(secret);
+    expect(browser.copied).toEqual(["pty_SECRET", "whsec_SIGN"]);
+    expect(token).toHaveTextContent("Copied");
+    browser.refuses = true;
+    await user.click(token);
+    expect(token).not.toHaveTextContent("Copied");
+    expect(screen.getByText(/Copying did not work/)).toBeInTheDocument();
+  });
+
+  // Ask: a button no longer reads Copied after its value changes.
+  it("copies the Connection tab's new token, and drops Copied once the token is replaced again", async () => {
+    let n = 0;
+    mock();
+    const answer = fetch;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) =>
+      url === "/api/ui/agents/bosun/token" ? new Response(JSON.stringify({ token: `pty_${++n}` }), { status: 201 }) : answer(url, init)));
+    const user = userEvent.setup();
+    const browser = plainHttp();
+    render(<Agents me={owner} />);
+    await user.click(await screen.findByText("bosun"));
+    const rotate = async () => {
+      await user.click(screen.getByRole("button", { name: "Rotate token" }));
+      await user.click(screen.getByRole("button", { name: "Replace token" }));
+    };
+    await rotate();
+    await user.click(await screen.findByRole("button", { name: "Copy" }));
+    expect(browser.copied).toEqual(["pty_1"]);
+    expect(screen.getByRole("button", { name: "Copied" })).toBeInTheDocument();
+    await rotate();
+    expect(await screen.findByText("pty_2")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Copied" })).not.toBeInTheDocument();
   });
 
   // Accepted plan: looking at a choice writes nothing; only the button stops the wake-up.

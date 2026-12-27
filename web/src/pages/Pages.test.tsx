@@ -6,6 +6,7 @@ import { DeliveryScreen } from "./Delivery";
 import { SettingsScreen } from "./Settings";
 import { UsersScreen } from "./Users";
 import { applyTheme, setTheme } from "../theme";
+import { plainHttp } from "../test-clipboard";
 
 const owner = { id: "u1", email: "o@x.io", is_owner: true };
 type Call = { url: string; method: string; body?: unknown };
@@ -88,6 +89,30 @@ describe("Users", () => {
     await userEvent.click(screen.getByRole("button", { name: "Create invite link" }));
     expect(await screen.findByText(`${window.location.origin}/reset?token=TOKEN123`)).toBeInTheDocument();
     expect(screen.getByText(/Works once, for 24 hours/)).toBeInTheDocument();
+  });
+
+  // Ask: the invite link really copies over plain HTTP, says when it failed, and a new link is not "Copied".
+  it("copies the invite link over plain HTTP, forgets Copied for the next link, and says when it cannot", async () => {
+    let n = 0;
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit = {}) =>
+      new Response(JSON.stringify(init.method === "POST" ? { email: "pat@x.io", invite_token: `TOKEN${++n}` } : [owner]))));
+    const user = userEvent.setup();
+    const browser = plainHttp();
+    render(<UsersScreen />);
+    const invite = async () => {
+      await user.type(screen.getByLabelText("Email"), "pat@x.io");
+      await user.click(screen.getByRole("button", { name: "Create invite link" }));
+    };
+    await invite();
+    await user.click(await screen.findByRole("button", { name: "Copy link" }));
+    expect(browser.copied).toEqual([`${window.location.origin}/reset?token=TOKEN1`]);
+    expect(screen.getByRole("button", { name: "Copied" })).toBeInTheDocument();
+    await invite();
+    expect(await screen.findByText(`${window.location.origin}/reset?token=TOKEN2`)).toBeInTheDocument();
+    browser.refuses = true;
+    await user.click(screen.getByRole("button", { name: "Copy link" }));
+    expect(screen.getByRole("button", { name: "Copy link" })).toBeInTheDocument();
+    expect(screen.getByText(/Copying did not work/)).toBeInTheDocument();
   });
 });
 

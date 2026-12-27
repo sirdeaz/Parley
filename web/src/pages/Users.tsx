@@ -1,21 +1,19 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { api, ApiError, type UserRow } from "../api";
-import { Icon } from "../icons";
-import { Alert, Button, Field, Page } from "../ui";
+import { Alert, Button, CopyButton, Field, Page } from "../ui";
 
 export function UsersScreen({ onBack }: { onBack?: () => void }) {
   const [users, setUsers] = useState<UserRow[]>([]);
   const [email, setEmail] = useState("");
   const [err, setErr] = useState("");
   const [invite, setInvite] = useState<{ email: string; link: string } | null>(null);
-  const [copied, setCopied] = useState(false);
 
   const load = useCallback(async () => { try { setUsers(await api<UserRow[]>("/users")); } catch { /* keep */ } }, []);
   useEffect(() => { load(); }, [load]);
 
   async function add(e: FormEvent) {
     e.preventDefault();
-    setErr(""); setCopied(false);
+    setErr("");
     try {
       const r = await api<{ email: string; invite_token: string }>("/users", { method: "POST", body: { email } });
       setInvite({ email: r.email, link: `${window.location.origin}/reset?token=${r.invite_token}` });
@@ -44,7 +42,7 @@ export function UsersScreen({ onBack }: { onBack?: () => void }) {
           <b className="text-sm">Invite link for {invite.email}</b>
           <div className="pl-payload break-all select-all">{invite.link}</div>
           <div className="pl-cap">Works once, for 24 hours. They choose their own password.</div>
-          <Button onClick={async () => { try { await navigator.clipboard.writeText(invite.link); } catch { /* selectable */ } setCopied(true); }}><Icon name="copy" />{copied ? "Copied" : "Copy link"}</Button>
+          <CopyButton value={invite.link} label="Copy link" />
         </div>
       )}
     </Page>

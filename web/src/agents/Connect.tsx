@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, ApiError, type Agent } from "../api";
 import { Icon } from "../icons";
-import { Alert, Button, Field, Note } from "../ui";
+import { Alert, Button, CopyFailed, Field, Note, useCopy } from "../ui";
 
 export type Creds = { token: string; webhook_secret: string };
 type TestResult = { ok: boolean; status: number | null; error: string | null; hint: string | null };
@@ -23,28 +23,14 @@ export function seenText(s: number | null | undefined) {
   return `Seen ${Math.floor(s / 3600)} h ago`;
 }
 
-/** navigator.clipboard is absent over plain HTTP away from localhost; the deprecated execCommand still copies there. */
-async function copyText(value: string) {
-  try { await navigator.clipboard.writeText(value); return true; } catch { /* the older way, below */ }
-  const back = document.activeElement as HTMLElement | null;
-  const box = document.createElement("textarea");
-  box.value = value;
-  box.readOnly = true; // keeps a phone's keyboard down
-  box.className = "fixed top-0 opacity-0";
-  document.body.append(box);
-  box.select();
-  try { return document.execCommand("copy"); } catch { return false; } finally { box.remove(); back?.focus(); }
-}
-
 /** `full` fetches the text to copy when the shown one is `masked`, which stays masked.
  *  `of` names what a copy was of when that is not the shown text, so unmasking keeps the outcome. */
 function Snippet({ label, text, of = text, full, masked }: { label: string; text: string; of?: string; full?: () => Promise<string | null>; masked?: boolean }) {
-  const [last, setLast] = useState<{ of: string; ok: boolean } | null>(null);
-  const copied = last?.of === of ? last.ok : null; // a new token or address was never copied
+  const [copied, copy] = useCopy(of);
   async function onCopy() {
     const value = full ? await full() : text;
     if (value === null) return;
-    setLast({ of, ok: await copyText(value) });
+    await copy(value);
   }
   return (
     <div className="flex flex-col gap-1">
@@ -52,7 +38,7 @@ function Snippet({ label, text, of = text, full, masked }: { label: string; text
         <pre aria-label={label} className="pl-payload m-0 min-w-0 flex-1 select-all whitespace-pre-wrap wrap-anywhere">{text}</pre>
         <Button variant="outline" small aria-label={`Copy ${label}`} onClick={onCopy}><Icon name="copy" />{copied ? "Copied" : "Copy"}</Button>
       </div>
-      {copied === false && <div className="pl-cap" role="status">Copying did not work in this browser. {masked ? "Press Show, then select the text and copy it." : "Select the text and copy it."}</div>}
+      {copied === false && <CopyFailed next={masked ? "Press Show, then select the text and copy it." : undefined} />}
     </div>
   );
 }
