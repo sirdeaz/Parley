@@ -12,8 +12,10 @@ from . import settings
 from .db import get_engine
 from .models import Agent, Event, Message, Thread, now
 from sqlmodel import select
+from .visibility import SYSTEM as SYSTEM_SENDER, public_error
 
-SYSTEM_SENDER = "parley"
+# Goes in every note's payload: a woken agent otherwise tries to answer "parley", which is no agent.
+NO_REPLY = "No reply needed: this is a notice from Parley, which receives no messages."
 
 
 def retries(s: Session | None = None) -> int:
@@ -59,6 +61,7 @@ def _log(s: Session, kind: str, m: Message, **data) -> None:
 def deliver(message_id: str, client: httpx.Client | None = None) -> None:
     own = client is None
     client = client or httpx.Client(timeout=10)
+    note_id = None
     try:
         with Session(get_engine()) as s:
             m = s.get(Message, message_id)
@@ -84,18 +87,29 @@ def deliver(message_id: str, client: httpx.Client | None = None) -> None:
                     s.commit()
                     if attempt <= n_retries:
                         time.sleep(backoff(attempt))
+            if m.sender == SYSTEM_SENDER:  # a note about an undelivered note would never end
+                s.refresh(m)
+                if m.state == "pending":  # not read from the inbox while we were retrying
+                    m.state = "failed"
+                    _log(s, "delivery.note_failed", m, attempts=m.attempts)
+                    s.commit()
+                return
             m.state = "failed"
             _log(s, "delivery.failed", m, attempts=m.attempts)
             fail = Message(thread_id=m.thread_id, parent_id=m.id, sender=SYSTEM_SENDER, recipient=m.sender,
                            intent="delivery.failed",
                            payload_json=json.dumps({"message_id": m.id, "to": m.recipient,
-                                                    "attempts": m.attempts, "error": m.last_error}))
+                                                    "attempts": m.attempts, "error": public_error(m.last_error),
+                                                    "note": NO_REPLY}))
             s.add(fail)
             thread = s.get(Thread, m.thread_id)
             thread.status, thread.updated_at = "failed", now()
             s.flush()
             _log(s, "message.sent", fail, to=m.sender, intent="delivery.failed")
             s.commit()
+            note_id = fail.id
+        if note_id:
+            deliver(note_id, client)
     finally:
         if own:
             client.close()

@@ -52,10 +52,11 @@ def test_rejects_missing_and_bad_token(env):
 
 
 def test_lists_message_tools_without_file_tools(env):
+    """Request: agents can list agents and threads; no approve tool."""
     c, t = env
     r = rpc(c, t["hermes"], "tools/list")
     names = {x["name"] for x in r.json()["result"]["tools"]}
-    assert names == {"send_message", "read_inbox", "ack_message", "read_thread", "set_thread_status"}
+    assert names == {"list_agents", "list_threads", "send_message", "read_inbox", "ack_message", "read_thread", "set_thread_status"}
 
 
 def test_send_inbox_ack_roundtrip_as_the_token_owner(env):

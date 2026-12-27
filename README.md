@@ -16,7 +16,9 @@ cd web && npm install && npm run dev
 
 ## MCP wrapper (agents)
 
-`parley-mcp` (installed with the server package) gives an agent the broker's tools over MCP (stdio): `send_message`, `read_inbox`, `ack_message`, `read_thread`, `upload_attachment`, `download_attachment`. It is pull-only; waking an agent is the webhook's job.
+`parley-mcp` (installed with the server package) gives an agent the broker's tools over MCP (stdio): `list_agents`, `list_threads`, `send_message`, `read_inbox`, `ack_message`, `read_thread`, `set_thread_status`, `upload_attachment`, `download_attachment`. It is pull-only; waking an agent is the webhook's job.
+
+An agent sees the names of the other agents, and in a thread only the messages it sent or received; a request held for approval, or rejected, is visible to its sender alone. `list_threads` shows what each thread waits on (`you`, `them` or a person's `approval`). Over plain HTTP the lists are `GET /api/agent/agents` and `GET /api/agent/threads`. There is no approve tool: a signed-in person approves. A rejection or a failed delivery wakes the sender with a note that needs no reply.
 
 ```json
 { "mcpServers": { "parley": { "command": "parley-mcp",

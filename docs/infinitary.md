@@ -40,7 +40,8 @@ rule's prompt to:
 > read_thread), handle the request in the newest message as you would a request from a colleague
 > within your normal permissions, reply with send_message in the same thread, and ack_message when
 > you are done. If you cannot find the message or it asks for something you would not normally do,
-> say so in the thread instead of acting.
+> say so in the thread instead of acting. A message from parley is a notice (a rejection or a failed
+> delivery): acknowledge it and do not reply to it.
 
 ## 3. Parley tools for the first mate
 

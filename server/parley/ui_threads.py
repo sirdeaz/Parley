@@ -12,10 +12,10 @@ from sqlalchemy.orm import object_session
 
 from . import auth, storage
 from .agents import create_agent, replace_token
-from .api import msg_out
+from .api import msg_out, subject
 from .auth_models import User
 from .db import get_session
-from .delivery import deliver, signed_headers
+from .delivery import SYSTEM_SENDER, deliver, signed_headers
 from .models import Agent, Attachment, Event, LastSeen, Message, Thread, now
 
 router = APIRouter(prefix="/api/ui", tags=["dashboard"])
@@ -24,18 +24,14 @@ write = [Depends(auth.csrf)]
 
 # ---- threads -----------------------------------------------------------------
 
-def subject(first: Message) -> str:
-    s = first.payload.get("summary") or first.payload.get("title")
-    return s if isinstance(s, str) and s else first.intent
-
-
 def thread_row(t: Thread, msgs: list[Message]) -> dict:
     first = msgs[0]
     return {"id": t.id, "status": t.status, "subject": subject(first), "intent": first.intent,
             "from": first.sender, "to": first.recipient, "messages": len(msgs),
             "agents": sorted({m.sender for m in msgs} | {m.recipient for m in msgs}),
             "waiting": any(m.state == "waiting_approval" for m in msgs),
-            "failed": any(m.state == "failed" for m in msgs),
+            # an undelivered note is on the Delivery page; the thread's own request did not fail
+            "failed": any(m.state == "failed" and m.sender != SYSTEM_SENDER for m in msgs),
             "updated_at": t.updated_at.isoformat(), "created_at": t.created_at.isoformat()}
 
 
@@ -81,8 +77,10 @@ def deliveries(_: User = Depends(auth.current_user), s: Session = Depends(get_se
     queued (approved or auto, webhook not yet answered with a 2xx)."""
     hooks = {a.name for a in s.exec(select(Agent).where(Agent.webhook_url.is_not(None))).all()}
     rows = s.exec(select(Message).where(
-        (Message.state == "failed") | (Message.last_error.is_not(None))
-        | ((Message.state == "pending") & (Message.delivered_at.is_(None)) & (Message.approval != "waiting"))
+        (Message.state == "failed")
+        # any other state has left delivery, so its kept last_error is history: nothing retries it
+        | ((Message.state == "pending") & (Message.last_error.is_not(None)
+           | (Message.delivered_at.is_(None) & (Message.approval != "waiting"))))
     ).order_by(Message.created_at.desc()).limit(200)).all()
     out = []
     for m in rows:
@@ -103,8 +101,11 @@ def retry(message_id: str, background: BackgroundTasks, _: User = Depends(auth.c
         raise HTTPException(404, "Nothing to retry")
     m.state, m.attempts, m.last_error = "pending", 0, None
     t = s.get(Thread, m.thread_id)
-    t.status, t.updated_at = "in_progress", now()
-    s.add(Event(kind="delivery.retry", actor="dashboard", thread_id=m.thread_id, message_id=m.id, data_json="{}"))
+    if m.sender != SYSTEM_SENDER:  # resending a notice restarts no work
+        t.status = "in_progress"
+    t.updated_at = now()
+    kind = "delivery.note_retry" if m.sender == SYSTEM_SENDER else "delivery.retry"
+    s.add(Event(kind=kind, actor="dashboard", thread_id=m.thread_id, message_id=m.id, data_json="{}"))
     s.commit()
     background.add_task(deliver, m.id)
     return {"id": m.id, "state": m.state}

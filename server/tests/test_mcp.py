@@ -40,9 +40,10 @@ def call(server, name, **args):
 
 
 def test_lists_agent_tools_only(tools):
+    """Request: agents can list agents and threads; no approve tool."""
     a, _, _ = tools
     names = {t.name for t in asyncio.run(a.list_tools())}
-    assert names == {"send_message", "read_inbox", "ack_message", "read_thread", "set_thread_status", "upload_attachment", "download_attachment"}
+    assert names == {"list_agents", "list_threads", "send_message", "read_inbox", "ack_message", "read_thread", "set_thread_status", "upload_attachment", "download_attachment"}
 
 
 def test_roundtrip_through_mcp(tools):
@@ -66,7 +67,8 @@ def test_roundtrip_through_mcp(tools):
 
 
 def test_errors_are_reported(tools):
+    """Request: a refusal's reason reaches the model."""
     a, _, _ = tools
     with pytest.raises(Exception) as e:
         call(a, "send_message", to="ghost", intent="x")
-    assert "Unknown recipient" in str(e.value.__cause__)
+    assert "Unknown recipient" in str(e.value)  # the outer text is what the model reads

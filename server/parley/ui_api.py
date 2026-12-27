@@ -199,11 +199,12 @@ class RejectIn(BaseModel):
 
 
 @router.post("/approvals/{message_id}/reject", dependencies=write)
-def reject(message_id: str, body: RejectIn, user: User = Depends(auth.current_user),
+def reject(message_id: str, body: RejectIn, background: BackgroundTasks, user: User = Depends(auth.current_user),
            s: Session = Depends(get_session)):
     m = _waiting(s, message_id)
-    approval.reject(s, m, user.email, body.reason)
+    note = approval.reject(s, m, user.email, body.reason)
     s.commit()
+    background.add_task(deliver, note.id)
     return {"id": m.id, "state": m.state, "decided_by": m.decided_by}
 
 

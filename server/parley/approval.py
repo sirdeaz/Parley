@@ -6,11 +6,12 @@ from datetime import datetime, timezone
 
 from sqlmodel import Session
 
+from .delivery import NO_REPLY
 from .models import Agent, Event, Message, Thread, now
+from .visibility import SYSTEM
 
 MODES = ("strict", "ask_types", "auto")
 RULES = ("ask", "auto")
-SYSTEM = "parley"
 
 
 HIGH_WORDS = {"deploy", "delete", "drop", "destroy", "prod", "production", "rm", "revoke", "wipe"}
@@ -62,7 +63,7 @@ def reject(s: Session, m: Message, user_email: str, reason: str | None) -> Messa
     note = Message(thread_id=m.thread_id, parent_id=m.id, sender=SYSTEM, recipient=m.sender,
                    intent="approval.rejected", approval="auto", approval_rule="system",
                    payload_json=json.dumps({"message_id": m.id, "to": m.recipient, "intent": m.intent,
-                                            "rejected_by": user_email, "reason": reason}))
+                                            "rejected_by": user_email, "reason": reason, "note": NO_REPLY}))
     s.add(note)
     s.flush()
     _log(s, "message.sent", note, SYSTEM, to=m.sender, intent="approval.rejected")
