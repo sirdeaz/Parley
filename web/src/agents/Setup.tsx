@@ -2,6 +2,9 @@ import { useEffect, useState } from "react";
 import { api, ApiError, type Agent } from "../api";
 import { Icon } from "../icons";
 import { Alert, Button, CopyFailed, Field, Note, Secret, useCopy } from "../ui";
+import { TemplatePicker } from "./TemplatePicker";
+import { templates, initialHermes, hermesEndpoint, hermesRouteCommand, hermesSetupPrompt, httpBase,
+  type TemplateId, type HermesInputs, type HermesTopology, type ConnectionChoices } from "./templates";
 
 export type Creds = { token: string; webhook_secret: string };
 type TestResult = { ok: boolean; status: number | null; error: string | null; hint: string | null };
@@ -88,8 +91,8 @@ function Direction({ way, children }: { way: string; children: React.ReactNode }
 
 /** The same three steps for every agent: the tools, how it hears of messages, and a check.
  *  `isNew` is the screen right after creating the agent: every step open, and no access to remove yet. */
-export function Setup({ agent, creds, owner, isNew, onToken, onSaved }: {
-  agent: Agent; creds: Creds | null; owner: boolean; isNew?: boolean; onToken?: (c: Creds | null) => void; onSaved?: () => void;
+export function Setup({ agent, creds, owner, isNew, initialTemplate = "manual", onToken, onSaved }: {
+  agent: Agent; creds: Creds | null; owner: boolean; isNew?: boolean; initialTemplate?: TemplateId; onToken?: (c: Creds | null) => void; onSaved?: () => void;
 }) {
   // Decided once, when the tab opens: a first call during setup must not snap a step shut.
   const [folding] = useState(() => !isNew && agent.last_seen_seconds != null);
@@ -97,9 +100,13 @@ export function Setup({ agent, creds, owner, isNew, onToken, onSaved }: {
   const [parleyInput, setParleyUrl] = useState(window.location.origin);
   const [url, setUrl] = useState(agent.webhook_url ?? "");
   const [stored, setStored] = useState(agent.webhook_url);
-  const [wake, setWake] = useState<"call" | "inbox">(agent.webhook_url ? "call" : "inbox");
-  const [tools, setTools] = useState<"http" | "local" | "api">("http");
-  const [listener, setListener] = useState<"own" | "receiver">("own");
+  const defaults = templates.find((t) => t.id === initialTemplate)?.defaults;
+  const [template, setTemplate] = useState<TemplateId>(initialTemplate);
+  const [advanced, setAdvanced] = useState(false);
+  const [hermes, setHermes] = useState<HermesInputs>(initialHermes);
+  const [wake, setWake] = useState<ConnectionChoices["wake"]>(defaults?.wake ?? (agent.webhook_url ? "call" : "inbox"));
+  const [tools, setTools] = useState<ConnectionChoices["tools"]>(defaults?.tools ?? "http");
+  const [listener, setListener] = useState<ConnectionChoices["listener"]>(defaults?.listener ?? "own");
   const [seen, setSeen] = useState<number | null | undefined>(agent.last_seen_seconds);
   const [result, setResult] = useState<TestResult | null>(null);
   const [secret, setSecret] = useState<string | null>(creds?.webhook_secret ?? null);
@@ -117,6 +124,24 @@ export function Setup({ agent, creds, owner, isNew, onToken, onSaved }: {
   }, [agent.name]);
 
   const parleyUrl = parleyInput.replace(/\/+$/, "");
+  const guided = template === "hermes";
+  const guidedParleyUrl = httpBase(parleyInput);
+  const endpoint = hermesEndpoint(hermes);
+  const setupPrompt = hermesSetupPrompt(hermes, parleyInput);
+  const updateHermes = (patch: Partial<HermesInputs>) => setHermes((old) => ({ ...old, ...patch }));
+  function chooseTemplate(next: TemplateId) {
+    if (next === template) return;
+    setTemplate(next);
+    setAdvanced(false);
+    const choices = templates.find((t) => t.id === next)?.defaults;
+    if (choices) {
+      setTools(choices.tools); setWake(choices.wake); setListener(choices.listener);
+      setOpen({ 1: true, 2: true, 3: true });
+    }
+  }
+  function changeUrl(value: string) {
+    setUrl(value); setResult(null); setErr(null); setSaved(false);
+  }
   const token = creds?.token ?? "YOUR_TOKEN";
   const hidden = owner ? "whsec_••••••••" : "YOUR_SIGNING_SECRET";
 
@@ -209,6 +234,14 @@ export function Setup({ agent, creds, owner, isNew, onToken, onSaved }: {
         <span className="text-body-sm">{wakeState}</span>
       </div>
 
+      <TemplatePicker value={template} onChange={chooseTemplate} />
+      {guided && <>
+        <Note>Hermes needs both Parley's tools and a signed webhook. The guide fills in choices locally; only saving the webhook changes the agent.
+          <br />Existing approvals and credentials are not changed.</Note>
+        <Button type="button" variant="outline" aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}>
+          {advanced ? "Hide advanced setup" : "Advanced / manual setup"}
+        </Button>
+      </>}
       <Step n={1} title="Give it Parley's tools" fold={fold(1, agent.revoked ? "Agent → Parley. Revoked: it has no working token." : "Agent → Parley. The token is set.")}>
         <Direction way="Agent → Parley">Set this up in the agent. With a working token it can send, read and reply.</Direction>
         {creds && isNew ? (
@@ -232,8 +265,14 @@ export function Setup({ agent, creds, owner, isNew, onToken, onSaved }: {
           </>
         )}
         <Field id="cn-parley" label="Parley address, as the agent reaches it" type="url" className="font-mono text-xs" value={parleyInput} onChange={(e) => setParleyUrl(e.target.value)} />
-        <Choice label="Tools through" value={tools} onChange={setTools} options={[["http", "MCP over HTTP"], ["local", "MCP local command"], ["api", "Plain HTTP API"]]} />
-        {tools === "http" && (
+        {(!guided || advanced) && <Choice label="Tools through" value={tools} onChange={setTools} options={[["http", "MCP over HTTP"], ["local", "MCP local command"], ["api", "Plain HTTP API"]]} />}
+        {guided && tools === "http" && <>
+          <div className="pl-cap">In Hermes, add this MCP configuration to the target profile's config.yaml. Restart the appropriate gateway if required.</div>
+          {guidedParleyUrl ? <Snippet label="Hermes profile MCP configuration" text={mcpYaml(guidedParleyUrl, token)} /> :
+            <Alert>Enter a valid HTTP or HTTPS Parley address without credentials, query or fragment.</Alert>}
+          <Note>The token belongs only in the trusted local configuration. The setup prompt below does not include credentials.</Note>
+        </>}
+        {tools === "http" && (!guided || advanced) && (
           <>
             <div className="pl-cap">Address</div>
             <Snippet label="MCP address" text={`${parleyUrl}/mcp`} />
@@ -253,12 +292,12 @@ export function Setup({ agent, creds, owner, isNew, onToken, onSaved }: {
             <Snippet label="HTTP API calls" text={`POST ${parleyUrl}/api/agent/messages\nGET  ${parleyUrl}/api/agent/inbox\nAuthorization: Bearer ${token}`} />
           </>
         )}
-        <Examples>
+        {(!guided || advanced) && <Examples>
           <div className="pl-cap">Hermes: add to <span className="font-mono">config.yaml</span>, then restart its gateway.</div>
           <Snippet label="Hermes tools config" text={mcpYaml(parleyUrl, token)} />
           <div className="pl-cap">Claude Code: run once on the agent's computer.</div>
           <Snippet label="Claude Code command" text={`claude mcp add --transport http parley ${parleyUrl}/mcp --header "Authorization: Bearer ${token}"`} />
-        </Examples>
+        </Examples>}
       </Step>
 
       <Step n={2} title="Choose how it hears of messages" fold={fold(2, stored ? `Parley → agent. Calls ${hostOf(stored)}` : "The agent checks its inbox.")}>
@@ -266,7 +305,33 @@ export function Setup({ agent, creds, owner, isNew, onToken, onSaved }: {
           {wake === "call" ? "Parley calls the agent when a message is waiting. You set this up on both sides."
             : stored ? "There is nothing to set up in the agent." : "Off. There is nothing to set up."}
         </Direction>
-        <Choice label="Wake-up" value={wake} onChange={setWake} options={[["call", "Parley calls it"], ["inbox", "It checks its inbox"]]} />
+        {(!guided || advanced) && <Choice label="Wake-up" value={wake} onChange={setWake} options={[["call", "Parley calls it"], ["inbox", "It checks its inbox"]]} />}
+        {guided && wake === "call" && listener === "own" && <>
+          <div className="pl-cap">Choose the Hermes profile that should receive messages.</div>
+          <Choice<HermesTopology> label="Hermes gateway topology" value={hermes.topology}
+            options={[["default", "Default profile"], ["dedicated", "Dedicated profile gateway"], ["multiplex", "Shared / multiplexed gateway"]]}
+            onChange={(topology) => updateHermes({ topology })} />
+          {hermes.topology !== "default" && <Field id="hermes-profile" label="Hermes profile name" value={hermes.profile}
+            onChange={(e) => updateHermes({ profile: e.target.value })} autoComplete="off" />}
+          <Field id="hermes-gateway" label="Hermes gateway address, as Parley reaches it" type="url" value={hermes.gateway}
+            placeholder="https://hermes.example:8644" onChange={(e) => updateHermes({ gateway: e.target.value })} />
+          <Field id="hermes-route" label="Webhook route name" value={hermes.route} onChange={(e) => updateHermes({ route: e.target.value })} />
+          <Note>Default port is 8644. Use a reachable private address or HTTPS proxy; localhost works only when both services share that network. Verify your Hermes version supports the selected profile topology.</Note>
+          {endpoint.url ? <>
+            <Snippet label="Generated Hermes webhook address" text={endpoint.url} />
+            {owner && <Button type="button" variant="outline" disabled={!!busy || url === endpoint.url} onClick={() => changeUrl(endpoint.url)}>
+              {url === endpoint.url ? "Address selected" : "Use generated address"}
+            </Button>}
+            {owner && url !== endpoint.url && <Note>The current webhook address is unchanged. Choose the generated address before saving if this is the route you intend to use.</Note>}
+          </> : <div className="pl-cap" role="status">{endpoint.error}</div>}
+          <div className="pl-cap">On the Hermes host: enable <code>WEBHOOK_ENABLED=true</code> in the correct gateway environment. Check existing routes before subscribing; do not rotate a secret unexpectedly.</div>
+          {hermes.topology === "multiplex" && <Note>Shared gateway requires multiplexing and route-profile support. If your version does not support this, use a dedicated profile gateway.</Note>}
+          {endpoint.url && secretSnippet("Hermes guided route command", (secret) => hermesRouteCommand(hermes, secret) ?? "")}
+          <Note>Webhook toolsets are restricted by default. In Hermes, enable the target profile's necessary route tools and skills, including Parley's MCP. Keep unattended approval safeguards and grant only intended operations. Parley auto-approval does not grant Hermes execution permissions.</Note>
+          <div className="pl-cap">Want Hermes to help? Copy this prompt after entering the two addresses. It excludes the token and signing secret.</div>
+          {setupPrompt && <Snippet label="Hermes setup prompt" text={setupPrompt} />}
+          <a className="text-sm text-primary underline" href="https://hermesagent.com/docs/user-guide/messaging/webhooks#per-route-toolsets" target="_blank" rel="noreferrer">Hermes webhook toolsets and configuration</a>
+        </>}
         {wake === "inbox" ? (
           stored ? (
             <>
@@ -278,8 +343,8 @@ export function Setup({ agent, creds, owner, isNew, onToken, onSaved }: {
         ) : (
           <>
             <Field id="cn-wake" label="Here in Parley: webhook address, as Parley reaches it" type="url" className="font-mono text-xs" placeholder="http://agent.example:9000"
-              readOnly={!owner} value={url} onChange={(e) => { setUrl(e.target.value); setResult(null); setErr(null); setSaved(false); }} />
-            <Choice label="What listens there" value={listener} onChange={setListener} options={[["own", "Its own endpoint"], ["receiver", "Parley's receiver runs a command"]]} />
+              readOnly={!owner} value={url} onChange={(e) => changeUrl(e.target.value)} />
+            {(!guided || advanced) && <Choice label="What listens there" value={listener} onChange={setListener} options={[["own", "Its own endpoint"], ["receiver", "Parley's receiver runs a command"]]} />}
             <div className="pl-cap">{listener === "own"
               ? "In the agent: add a webhook at that address that checks this signing secret."
               : "Next to the agent: run Parley's receiver with this signing secret."}</div>
@@ -288,10 +353,10 @@ export function Setup({ agent, creds, owner, isNew, onToken, onSaved }: {
                 <div className="pl-cap">Parley POSTs each message, signed: HMAC-SHA256 of <span className="font-mono">timestamp.body</span> in <span className="font-mono">X-Webhook-Signature-V2</span>, with <span className="font-mono">X-Webhook-Timestamp</span>.</div>
                 {secretToggle}
                 {secretSnippet("signing secret", (s) => s)}
-                <Examples>
+                {(!guided || advanced) && <Examples>
                   <div className="pl-cap">Hermes receives webhooks itself. The address ends in <span className="font-mono">/webhooks/parley</span>, on port 8644 by default. It needs <span className="font-mono">WEBHOOK_ENABLED=true</span> in its <span className="font-mono">.env</span> and one gateway restart. Then create the route:</div>
                   {secretSnippet("Hermes route command", subscribeCommand)}
-                </Examples>
+                </Examples>}
               </>
             ) : (
               <>
@@ -323,10 +388,11 @@ export function Setup({ agent, creds, owner, isNew, onToken, onSaved }: {
             {failure("test")}
             {!url.trim() && <div className="pl-cap">Enter the webhook address first.</div>}
             {result && (result.ok
-              ? <div role="status" className="rounded-md border border-status-done bg-status-done-soft px-3 py-2.5 text-body-sm"><b>Wake-up delivered</b> (HTTP {result.status}). Parley reached the agent and the signature was accepted.</div>
+              ? <div role="status" className="rounded-md border border-status-done bg-status-done-soft px-3 py-2.5 text-body-sm"><b>Wake-up delivered</b> (HTTP {result.status}). The endpoint accepted the signed call. This does not prove that the correct profile handled it or replied.</div>
               : <Alert><b>{result.error}</b>{result.hint && <><br />{result.hint}</>}</Alert>)}
           </>
         )}
+        {guided && <Note>For a real round trip, send a harmless read-only request from another Parley agent. Confirm the expected Hermes profile uses its Parley tools, acknowledges the message and replies in the same thread. A successful wake-up and last-seen alone are not a verified reply.</Note>}
       </Step>
 
       {owner && !isNew && !agent.revoked && (

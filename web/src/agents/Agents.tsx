@@ -4,6 +4,11 @@ import { Icon } from "../icons";
 import { hueFor } from "../parts";
 import { Alert, Button, Field, Secret } from "../ui";
 import { hostOf, Setup, type Creds } from "./Setup";
+import { TemplatePicker } from "./TemplatePicker";
+import type { TemplateId } from "./templates";
+
+type NewAgent = Agent & Creds;
+type CreatedAgent = { agent: NewAgent; template: TemplateId };
 
 const MODES: { id: AgentMode; label: string; icon: "lock" | "hand" | "zap"; line: string }[] = [
   { id: "strict", label: "Strict", icon: "lock", line: "Everything waits for you." },
@@ -18,23 +23,27 @@ function ModeChip({ agent }: { agent: Agent }) {
   return <span className={`pl-chip pl-chip-sm pl-chip-${tone}`}><Icon name={m.icon} />{agent.approval_mode === "ask_types" ? "Ask" : m.label}</span>;
 }
 
-function AddAgent({ onCreated, onCancel }: { onCreated: (a: Agent & { token: string; webhook_secret: string }) => void; onCancel: () => void }) {
+function AddAgent({ onCreated, onCancel }: { onCreated: (a: CreatedAgent) => void; onCancel: () => void }) {
   const [name, setName] = useState("");
+  const [template, setTemplate] = useState<TemplateId>("manual");
   const [url, setUrl] = useState("");
   const [err, setErr] = useState("");
   async function submit(e: FormEvent) {
     e.preventDefault();
     try {
-      onCreated(await api("/agents", { method: "POST", body: { name: name.trim().toLowerCase(), webhook_url: url.trim() || null } }));
+      onCreated({ agent: await api<NewAgent>("/agents", { method: "POST", body: { name: name.trim().toLowerCase(), webhook_url: template === "manual" ? url.trim() || null : null } }), template });
     } catch (x) { setErr(x instanceof ApiError ? x.message : "Could not reach the server."); }
   }
   return (
     <form onSubmit={submit} className="flex flex-col gap-3 px-4" noValidate>
       <h1 className="m-0 text-display">Add agent</h1>
       <p className="m-0 text-sm text-muted-foreground">Name it exactly as other agents will address it, in lowercase.</p>
+      <TemplatePicker value={template} onChange={setTemplate} />
       <Field id="ag-name" label="Name" autoComplete="off" autoCapitalize="none" value={name} onChange={(e) => setName(e.target.value)} />
-      <Field id="ag-url" label="Webhook address (optional)" type="url" className="font-mono" autoComplete="off" value={url} onChange={(e) => setUrl(e.target.value)} />
-      <div className="pl-cap">Without a webhook the agent reads its inbox instead (pull only).</div>
+      {template === "manual" ? <>
+        <Field id="ag-url" label="Webhook address (optional)" type="url" className="font-mono" autoComplete="off" value={url} onChange={(e) => setUrl(e.target.value)} />
+        <div className="pl-cap">Without a webhook the agent reads its inbox instead (pull only).</div>
+      </> : <div className="pl-cap">We'll guide you through both connections after creating the agent.</div>}
       {err && <Alert>{err}</Alert>}
       <Button type="submit">Create agent</Button>
       <Button type="button" variant="ghost" small onClick={onCancel}>Cancel</Button>
@@ -42,7 +51,7 @@ function AddAgent({ onCreated, onCancel }: { onCreated: (a: Agent & { token: str
   );
 }
 
-function Created({ a, onDone }: { a: Agent & { token: string; webhook_secret: string }; onDone: () => void }) {
+function Created({ a, template, onDone }: { a: NewAgent; template: TemplateId; onDone: () => void }) {
   return (
     <div className="flex flex-col gap-4 pb-6">
     <div className="flex flex-col gap-3 px-4">
@@ -51,7 +60,7 @@ function Created({ a, onDone }: { a: Agent & { token: string; webhook_secret: st
       <Secret title="Webhook signing secret" value={a.webhook_secret} note="The receiver verifies webhook signatures with this. You can show it again later." />
       <h2 className="pl-h m-0">Set it up</h2>
     </div>
-    <Setup agent={a} creds={a} owner isNew />
+    <Setup agent={a} creds={a} owner isNew initialTemplate={template} />
     <div className="px-4"><Button variant="outline" className="w-full" onClick={onDone}>Done</Button></div>
     </div>
   );
@@ -139,12 +148,12 @@ export function Agents({ me }: { me: Me }) {
   const [agents, setAgents] = useState<Agent[] | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
-  const [created, setCreated] = useState<(Agent & { token: string; webhook_secret: string }) | null>(null);
+  const [created, setCreated] = useState<CreatedAgent | null>(null);
 
   const load = useCallback(async () => { try { setAgents(await api<Agent[]>("/agents")); } catch { /* keep */ } }, []);
   useEffect(() => { load(); }, [load]);
 
-  if (created) return <Created a={created} onDone={() => { setOpen(created.name); setCreated(null); load(); }} />;
+  if (created) return <Created a={created.agent} template={created.template} onDone={() => { setOpen(created.agent.name); setCreated(null); load(); }} />;
   if (adding) return <AddAgent onCancel={() => setAdding(false)} onCreated={(a) => { setAdding(false); setCreated(a); }} />;
   const agent = agents?.find((a) => a.name === open);
   if (agent) return <Detail agent={agent} owner={me.is_owner} reload={load} onBack={() => setOpen(null)} />;
