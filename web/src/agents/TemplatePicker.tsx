@@ -12,7 +12,7 @@ export function TemplatePicker({ value, onChange }: { value: TemplateId; onChang
           <span className="text-body-sm text-muted-foreground">{template.description}</span>
         </button>
       ))}
-      <div className="pl-cap">More guided templates will follow. Other harnesses can connect with manual setup today.</div>
+      <div className="pl-cap">Other compatible harnesses can connect with Custom / manual setup.</div>
     </div>
   );
 }
