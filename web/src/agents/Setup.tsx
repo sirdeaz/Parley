@@ -3,7 +3,7 @@ import { api, ApiError, type Agent } from "../api";
 import { Icon } from "../icons";
 import { Alert, Button, CopyFailed, Field, Note, Secret, useCopy } from "../ui";
 import { TemplatePicker } from "./TemplatePicker";
-import { templates, initialHermes, hermesEndpoint, hermesRouteCommand, hermesSetupPrompt, httpBase, infinitaryInboxPrompt, infinitaryReceiverCommand, infinitaryNoteCommand, infinitarySetupPrompt,
+import { templates, initialHermes, hermesEndpoint, hermesRouteCommand, hermesSetupPrompt, httpBase, infinitaryInboxPrompt, infinitaryReceiverCommand, infinitaryNoteCommand, infinitarySetupPrompt, claudeMcpCommand, claudeSetupPrompt, claudeInboxPrompt, claudeLoopPrompt,
   type TemplateId, type HermesInputs, type HermesTopology, type ConnectionChoices } from "./templates";
 
 export type Creds = { token: string; webhook_secret: string };
@@ -127,10 +127,14 @@ export function Setup({ agent, creds, owner, isNew, initialTemplate = "manual", 
   const guided = template !== "manual";
   const isHermes = template === "hermes";
   const isInfinitary = template === "infinitary";
+  const isClaude = template === "claude";
+  const templateName = templates.find((t) => t.id === template)?.label;
   const guidedParleyUrl = httpBase(parleyInput);
   const endpoint = hermesEndpoint(hermes);
   const setupPrompt = hermesSetupPrompt(hermes, parleyInput);
   const infPrompt = infinitarySetupPrompt(parleyInput);
+  const claudeCommand = claudeMcpCommand(parleyInput);
+  const claudePrompt = claudeSetupPrompt(parleyInput);
   const updateHermes = (patch: Partial<HermesInputs>) => setHermes((old) => ({ ...old, ...patch }));
   function chooseTemplate(next: TemplateId) {
     if (next === template) return;
@@ -239,7 +243,7 @@ export function Setup({ agent, creds, owner, isNew, initialTemplate = "manual", 
 
       <TemplatePicker value={template} onChange={chooseTemplate} />
       {guided && <>
-        <Note>{isHermes ? "Hermes needs both Parley's tools and a signed webhook." : "Infinitary uses local MCP tools and a receiver beside the first mate."} The guide fills in choices locally; only saving the webhook changes the agent.
+        <Note>{isHermes ? "Hermes needs both Parley's tools and a signed webhook." : isInfinitary ? "Infinitary uses local MCP tools and a receiver beside the first mate." : "Claude Code uses MCP HTTP from its project; your running session checks its inbox."} The guide fills in choices locally; only saving the webhook changes the agent.
           <br />Existing approvals and credentials are not changed.</Note>
         <Button type="button" variant="outline" aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}>
           {advanced ? "Hide advanced setup" : "Advanced / manual setup"}
@@ -274,6 +278,13 @@ export function Setup({ agent, creds, owner, isNew, initialTemplate = "manual", 
           {guidedParleyUrl ? <Snippet label="Hermes profile MCP configuration" text={mcpYaml(guidedParleyUrl, token)} /> :
             <Alert>Enter a valid HTTP or HTTPS Parley address without credentials, query or fragment.</Alert>}
           <Note>The token belongs only in the trusted local configuration. The setup prompt below does not include credentials.</Note>
+        </>}
+        {isClaude && tools === "http" && <>
+          <div className="pl-cap">In the Claude Code project's terminal, place the agent token in the PARLEY_TOKEN environment using your local secret manager before starting Claude. Run the local-scope setup command in that project.</div>
+          {claudeCommand ? <Snippet label="Claude Code MCP setup command" text={claudeCommand} /> : <Alert>Enter a valid HTTP or HTTPS Parley address without credentials, query or fragment.</Alert>}
+          <Note>The command uses an environment reference, not the actual token. Do not commit credentials to a shared project config or paste them into a prompt. Check the connection with <code>claude mcp list</code> or <code>/mcp</code>.</Note>
+          {claudePrompt && <Snippet label="Claude Code setup prompt" text={claudePrompt} />}
+          <a className="text-sm text-primary underline" href="https://code.claude.com/docs/en/mcp" target="_blank" rel="noreferrer">Claude Code MCP documentation</a>
         </>}
         {tools === "http" && (!guided || advanced) && (
           <>
@@ -338,6 +349,13 @@ export function Setup({ agent, creds, owner, isNew, initialTemplate = "manual", 
           <div className="pl-cap">Want Hermes to help? Copy this prompt after entering the two addresses. It excludes the token and signing secret.</div>
           {setupPrompt && <Snippet label="Hermes setup prompt" text={setupPrompt} />}
           <a className="text-sm text-primary underline" href="https://hermesagent.com/docs/user-guide/messaging/webhooks#per-route-toolsets" target="_blank" rel="noreferrer">Hermes webhook toolsets and configuration</a>
+        </>}
+        {isClaude && wake === "inbox" && <>
+          <Note>Parley does not start Claude Code through the ordinary MCP connection. Ask a running session to read its inbox, or if your version supports it, use a user-started session loop. It stops when the session closes and runs only while the session is available; there is no offline wake-up.</Note>
+          <Snippet label="Claude Code inbox prompt" text={claudeInboxPrompt} />
+          <Snippet label="Optional Claude Code session loop" text={claudeLoopPrompt} />
+          <div className="pl-cap">Use the optional loop only when you want periodic checks; stop it with the session's task controls. An external signed receiver with a user-configured wake command is available in Advanced setup, not a built-in Claude callback.</div>
+          <a className="text-sm text-primary underline" href="https://code.claude.com/docs/en/scheduled-tasks" target="_blank" rel="noreferrer">Claude Code session-loop documentation</a>
         </>}
         {wake === "inbox" ? (
           stored ? (
@@ -413,7 +431,7 @@ export function Setup({ agent, creds, owner, isNew, initialTemplate = "manual", 
           <Snippet label="Infinitary test note" text={infinitaryNoteCommand} />
           <Note>The receiver integration has not been live-validated against Infinitary. Check your installed command's flags and report any mismatch.</Note>
         </>}
-        {guided && <Note>For a real round trip, send a harmless read-only request from another Parley agent. Confirm the intended {isHermes ? "Hermes profile" : "Infinitary first mate"} uses its Parley tools, acknowledges the message and replies in the same thread. A successful wake-up and last-seen alone are not a verified reply.</Note>}
+        {guided && <Note>For a real round trip, send a harmless read-only request from another Parley agent. Confirm the intended {isHermes ? "Hermes profile" : isInfinitary ? "Infinitary first mate" : templateName + " session"} uses its Parley tools, acknowledges the message and replies in the same thread. A successful wake-up and last-seen alone are not a verified reply.</Note>}
       </Step>
 
       {owner && !isNew && !agent.revoked && (

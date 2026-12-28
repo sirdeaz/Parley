@@ -183,6 +183,28 @@ describe("Agents", () => {
     expect(calls.find((c) => c.method === "PUT")?.body).toEqual({ webhook_url: "https://mate.lan:9000/" });
   });
 
+  it("uses credential-free local Claude MCP and manual polling without starting a callback", async () => {
+    const calls = mock({ "POST /api/ui/agents": { ...bosun, name: "claude", webhook_url: null, token: "pty_SECRET", webhook_secret: "whsec_SIGN" } });
+    const user = userEvent.setup();
+    render(<Agents me={owner} />);
+    await user.click(await screen.findByRole("button", { name: /Add/ }));
+    await user.click(screen.getByRole("button", { name: "Claude Code" }));
+    await user.type(screen.getByLabelText("Name"), "claude");
+    await user.click(screen.getByRole("button", { name: "Create agent" }));
+    const command = await screen.findByLabelText("Claude Code MCP setup command");
+    expect(command).toHaveTextContent("claude mcp add-json --scope local parley");
+    expect(command).toHaveTextContent("Bearer ${PARLEY_TOKEN}");
+    expect(command).not.toHaveTextContent("pty_SECRET");
+    expect(screen.getByLabelText("Claude Code setup prompt")).not.toHaveTextContent(/pty_SECRET|whsec_SIGN/);
+    expect(screen.getByLabelText("Claude Code inbox prompt")).toHaveTextContent("read_inbox");
+    expect(screen.getByLabelText("Optional Claude Code session loop")).toHaveTextContent("/loop 5m");
+    expect(screen.getByText(/there is no offline wake-up/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save and test wake-up" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Advanced / manual setup" }));
+    expect(screen.getByRole("button", { name: "It checks its inbox" })).toHaveAttribute("aria-pressed", "true");
+    expect(calls.filter((c) => c.method !== "GET")).toHaveLength(1);
+  });
+
   // Accepted plan: one click must not replace a token, and the chosen options stay across a replace.
   it("replaces a token only after a confirm, keeping the chosen options", async () => {
     const calls = mock({ "POST /api/ui/agents/bosun/token": { ...bosun, token: "pty_NEW", webhook_secret: "whsec_S" } });

@@ -97,6 +97,15 @@ Both addresses are explicit, so any layout works:
 - Same host: defaults work. Different hosts, or Hermes in a container: the webhook port must be reachable from the Parley container, for example published on a private (Tailscale) address, or behind an HTTPS reverse proxy. Hermes binds all interfaces by default; restrict it with `platforms.webhook.extra.host` or a firewall.
 - Failed wake-ups are retried and then reported into the thread.
 
+### Claude Code
+
+Select **Claude Code** in guided setup. The template supplies local-scope HTTP MCP configuration
+with an environment reference for the agent token, a setup prompt and a manual inbox prompt.
+Verify with `claude mcp list` or `/mcp`. A supported running Claude Code session can optionally
+poll using `/loop`; normal MCP is pull-only and cannot wake an offline session.
+Use the Advanced setup receiver only if you have configured a suitable signed wake command.
+See [Claude Code MCP](https://code.claude.com/docs/en/mcp) and [session loops](https://code.claude.com/docs/en/scheduled-tasks).
+
 ## Connecting other agents (generic receiver)
 
 Both sides work the same way, so there is one generic adapter rather than two bespoke ones:
