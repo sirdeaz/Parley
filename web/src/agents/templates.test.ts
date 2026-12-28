@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { initialHermes, hermesEndpoint, hermesRouteCommand, hermesSetupPrompt, httpBase, infinitarySetupPrompt, infinitaryReceiverCommand, infinitaryInboxPrompt, claudeMcpCommand, claudeSetupPrompt, claudeLoopPrompt } from "./templates";
+import { initialHermes, hermesEndpoint, hermesRouteCommand, hermesSetupPrompt, httpBase, infinitarySetupPrompt, infinitaryReceiverCommand, infinitaryInboxPrompt, claudeMcpCommand, claudeSetupPrompt, claudeLoopPrompt, dotsMcpUrl, dotsSetupPrompt, dotsMonitorPrompt, dotsManualPrompt } from "./templates";
 
 const gateway = { ...initialHermes, gateway: "https://hermes.example/gateway/" };
 describe("Hermes guide", () => {
@@ -53,5 +53,16 @@ describe("Claude Code guide", () => {
     expect(claudeMcpCommand("https://user:pass@parley.example")).toBeNull();
     expect(claudeSetupPrompt("https://parley.example")).toContain("MCP does not wake an offline");
     expect(claudeLoopPrompt).toContain("/loop 5m");
+  });
+});
+
+describe("OpenAI Dots guide", () => {
+  it("requires HTTPS, separates credentials, and distinguishes manual reading from events", () => {
+    expect(dotsMcpUrl("https://parley.example/")).toBe("https://parley.example/mcp");
+    expect(dotsMcpUrl("http://parley.example")).toBeNull();
+    expect(dotsMcpUrl("https://user:pass@parley.example")).toBeNull();
+    expect(dotsSetupPrompt("https://parley.example")).toContain("ChatGPT manages the signed callback");
+    expect(dotsMonitorPrompt).toContain("message.created");
+    expect(dotsManualPrompt).toContain("Do not start a subscription");
   });
 });

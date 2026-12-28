@@ -205,6 +205,31 @@ describe("Agents", () => {
     expect(calls.filter((c) => c.method !== "GET")).toHaveLength(1);
   });
 
+  it("guides Dots HTTPS and managed event subscription honestly, without writing credentials into prompts", async () => {
+    const calls = mock({ "POST /api/ui/agents": { ...bosun, name: "dot", webhook_url: null, token: "pty_SECRET", webhook_secret: "whsec_SIGN" } });
+    const user = userEvent.setup();
+    render(<Agents me={owner} />);
+    await user.click(await screen.findByRole("button", { name: /Add/ }));
+    await user.click(screen.getByRole("button", { name: "OpenAI Dots" }));
+    await user.type(screen.getByLabelText("Name"), "dot");
+    await user.click(screen.getByRole("button", { name: "Create agent" }));
+    const address = await screen.findByLabelText("Parley address, as the agent reaches it");
+    await user.clear(address);
+    await user.type(address, "http://local.example");
+    expect(screen.queryByLabelText("OpenAI Dots plugin MCP address")).not.toBeInTheDocument();
+    await user.clear(address);
+    await user.type(address, "https://parley.example");
+    expect(screen.getByLabelText("OpenAI Dots plugin MCP address")).toHaveTextContent("https://parley.example/mcp");
+    expect(screen.getByLabelText("OpenAI Dots bearer credential")).toHaveTextContent("pty_SECRET");
+    expect(screen.getByLabelText("OpenAI Dots setup prompt")).not.toHaveTextContent(/pty_SECRET|whsec_SIGN/);
+    expect(screen.getByLabelText("OpenAI Dots monitor prompt")).toHaveTextContent("message.created");
+    expect(screen.getByLabelText("OpenAI Dots manual inbox prompt")).toHaveTextContent("read_inbox");
+    expect(screen.getByLabelText("OpenAI Dots stop monitoring")).toHaveTextContent("unsubscribe");
+    expect(screen.getByText(/has not been live-validated/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save and test wake-up" })).not.toBeInTheDocument();
+    expect(calls.filter((c) => c.method !== "GET")).toHaveLength(1);
+  });
+
   // Accepted plan: one click must not replace a token, and the chosen options stay across a replace.
   it("replaces a token only after a confirm, keeping the chosen options", async () => {
     const calls = mock({ "POST /api/ui/agents/bosun/token": { ...bosun, token: "pty_NEW", webhook_secret: "whsec_S" } });

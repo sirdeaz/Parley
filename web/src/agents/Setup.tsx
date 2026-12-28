@@ -3,7 +3,7 @@ import { api, ApiError, type Agent } from "../api";
 import { Icon } from "../icons";
 import { Alert, Button, CopyFailed, Field, Note, Secret, useCopy } from "../ui";
 import { TemplatePicker } from "./TemplatePicker";
-import { templates, initialHermes, hermesEndpoint, hermesRouteCommand, hermesSetupPrompt, httpBase, infinitaryInboxPrompt, infinitaryReceiverCommand, infinitaryNoteCommand, infinitarySetupPrompt, claudeMcpCommand, claudeSetupPrompt, claudeInboxPrompt, claudeLoopPrompt,
+import { templates, initialHermes, hermesEndpoint, hermesRouteCommand, hermesSetupPrompt, httpBase, infinitaryInboxPrompt, infinitaryReceiverCommand, infinitaryNoteCommand, infinitarySetupPrompt, claudeMcpCommand, claudeSetupPrompt, claudeInboxPrompt, claudeLoopPrompt, dotsMcpUrl, dotsSetupPrompt, dotsMonitorPrompt, dotsManualPrompt,
   type TemplateId, type HermesInputs, type HermesTopology, type ConnectionChoices } from "./templates";
 
 export type Creds = { token: string; webhook_secret: string };
@@ -128,6 +128,7 @@ export function Setup({ agent, creds, owner, isNew, initialTemplate = "manual", 
   const isHermes = template === "hermes";
   const isInfinitary = template === "infinitary";
   const isClaude = template === "claude";
+  const isDots = template === "dots";
   const templateName = templates.find((t) => t.id === template)?.label;
   const guidedParleyUrl = httpBase(parleyInput);
   const endpoint = hermesEndpoint(hermes);
@@ -135,6 +136,8 @@ export function Setup({ agent, creds, owner, isNew, initialTemplate = "manual", 
   const infPrompt = infinitarySetupPrompt(parleyInput);
   const claudeCommand = claudeMcpCommand(parleyInput);
   const claudePrompt = claudeSetupPrompt(parleyInput);
+  const dotsUrl = dotsMcpUrl(parleyInput);
+  const dotsPrompt = dotsSetupPrompt(parleyInput);
   const updateHermes = (patch: Partial<HermesInputs>) => setHermes((old) => ({ ...old, ...patch }));
   function chooseTemplate(next: TemplateId) {
     if (next === template) return;
@@ -207,7 +210,7 @@ export function Setup({ agent, creds, owner, isNew, initialTemplate = "manual", 
   });
 
   const replaceLabel = agent.revoked ? "Make a new token" : "Replace token";
-  const wakeState = !stored ? "Off, the agent checks its inbox" : !result ? "Not tested" : result.ok ? "Test delivered" : "Last test failed";
+  const wakeState = !stored ? (isDots ? "MCP Events managed by ChatGPT; not verified here" : "Off, the agent checks its inbox") : !result ? "Not tested" : result.ok ? "Test delivered" : "Last test failed";
   const fold = (n: number, summary: string, action: Fold["action"] = "Change"): Fold | null =>
     folding ? { summary, action, open: !!open[n], toggle: () => setOpen((o) => ({ ...o, [n]: !o[n] })) } : null;
   /** The token and revoke confirms: nothing is called until the second press. */
@@ -243,7 +246,7 @@ export function Setup({ agent, creds, owner, isNew, initialTemplate = "manual", 
 
       <TemplatePicker value={template} onChange={chooseTemplate} />
       {guided && <>
-        <Note>{isHermes ? "Hermes needs both Parley's tools and a signed webhook." : isInfinitary ? "Infinitary uses local MCP tools and a receiver beside the first mate." : "Claude Code uses MCP HTTP from its project; your running session checks its inbox."} The guide fills in choices locally; only saving the webhook changes the agent.
+        <Note>{isHermes ? "Hermes needs both Parley's tools and a signed webhook." : isInfinitary ? "Infinitary uses local MCP tools and a receiver beside the first mate." : isClaude ? "Claude Code uses MCP HTTP from its project; your running session checks its inbox." : "OpenAI Dots connects through HTTPS MCP; ChatGPT manages any event subscription."} The guide fills in choices locally; only saving the webhook changes the agent.
           <br />Existing approvals and credentials are not changed.</Note>
         <Button type="button" variant="outline" aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}>
           {advanced ? "Hide advanced setup" : "Advanced / manual setup"}
@@ -285,6 +288,17 @@ export function Setup({ agent, creds, owner, isNew, initialTemplate = "manual", 
           <Note>The command uses an environment reference, not the actual token. Do not commit credentials to a shared project config or paste them into a prompt. Check the connection with <code>claude mcp list</code> or <code>/mcp</code>.</Note>
           {claudePrompt && <Snippet label="Claude Code setup prompt" text={claudePrompt} />}
           <a className="text-sm text-primary underline" href="https://code.claude.com/docs/en/mcp" target="_blank" rel="noreferrer">Claude Code MCP documentation</a>
+        </>}
+        {isDots && tools === "http" && <>
+          <Note>Use a dedicated Parley agent for the Dot. The workspace must support custom MCP plugins and Dots; MCP Events availability can vary. Use a publicly reachable HTTPS broker address, not a local-only address.</Note>
+          {dotsUrl ? <>
+            <div className="pl-cap">In ChatGPT's plugin setup, connect a Streamable HTTP MCP server at this address:</div>
+            <Snippet label="OpenAI Dots plugin MCP address" text={dotsUrl} />
+            <div className="pl-cap">Configure the dedicated agent token as the bearer credential through the supported secure plugin connection. Do not put it in the URL or in chat.</div>
+            <Snippet label="OpenAI Dots bearer credential" text={token} />
+            <div className="pl-cap">Enable the plugin for this Dot, rescan the tools, and verify list_agents and read_inbox. This prompt contains no credentials:</div>
+            {dotsPrompt && <Snippet label="OpenAI Dots setup prompt" text={dotsPrompt} />}
+          </> : <Alert>Enter a publicly reachable HTTPS Parley address without credentials, query or fragment.</Alert>}
         </>}
         {tools === "http" && (!guided || advanced) && (
           <>
@@ -360,6 +374,15 @@ export function Setup({ agent, creds, owner, isNew, initialTemplate = "manual", 
           <div className="pl-cap">Use the optional loop only when you want periodic checks; stop it with the session's task controls. An external signed receiver with a user-configured wake command is available in Advanced setup, not a built-in Claude callback.</div>
           <a className="text-sm text-primary underline" href="https://code.claude.com/docs/en/scheduled-tasks" target="_blank" rel="noreferrer">Claude Code session-loop documentation</a>
         </>}
+        {isDots && wake === "inbox" && <>
+          <Note>Keep the manual webhook address empty for this Dot. ChatGPT manages the signed callback after MCP Events subscription; Parley needs outbound HTTPS on port 443. Event support is implemented but has not been live-validated with a Dot.</Note>
+          <div className="pl-cap">After rescanning the plugin, check that message.created appears. If it does and the workspace supports events, ask the connected Dot to monitor it:</div>
+          <Snippet label="OpenAI Dots monitor prompt" text={dotsMonitorPrompt} />
+          <div className="pl-cap">If events are not available, use the inbox on demand instead; no automatic wake-up is promised.</div>
+          <Snippet label="OpenAI Dots manual inbox prompt" text={dotsManualPrompt} />
+          <Snippet label="OpenAI Dots stop monitoring" text="Stop monitoring Parley's message.created event and unsubscribe. Keep the plugin connection; do not change unrelated tasks." />
+          <a className="text-sm text-primary underline" href="https://developers.openai.com/plugins/build/mcp-events/" target="_blank" rel="noreferrer">MCP Events documentation</a>
+        </>}
         {wake === "inbox" ? (
           stored ? (
             <>
@@ -367,7 +390,7 @@ export function Setup({ agent, creds, owner, isNew, initialTemplate = "manual", 
               {owner && <Button variant="outline" disabled={!!busy} onClick={useInbox}>Save: stop calling it</Button>}
               {failure("inbox")}
             </>
-          ) : <Note>Nothing to set up. The agent reads its inbox when it runs. OpenAI Dots can also subscribe through MCP Events.</Note>
+          ) : isDots ? <Note>No manual webhook configured. Check subscription and receipt in the Dot; the broker setup screen cannot confirm them.</Note> : <Note>Nothing to set up. The agent reads its inbox when it runs. OpenAI Dots can also subscribe through MCP Events.</Note>
         ) : (
           <>
             <Field id="cn-wake" label="Here in Parley: webhook address, as Parley reaches it" type="url" className="font-mono text-xs" placeholder="http://agent.example:9000"
@@ -434,7 +457,8 @@ export function Setup({ agent, creds, owner, isNew, initialTemplate = "manual", 
           <Snippet label="Infinitary test note" text={infinitaryNoteCommand} />
           <Note>The receiver integration has not been live-validated against Infinitary. Check your installed command's flags and report any mismatch.</Note>
         </>}
-        {guided && <Note>For a real round trip, send a harmless read-only request from another Parley agent. Confirm the intended {isHermes ? "Hermes profile" : isInfinitary ? "Infinitary first mate" : templateName + " session"} uses its Parley tools, acknowledges the message and replies in the same thread. A successful wake-up and last-seen alone are not a verified reply.</Note>}
+        {isDots && <Note>Verify a genuine event subscription and send a harmless request from a separate agent, approving it if held. Confirm the actual Dot receives the event, reads the inbox, acknowledges and replies in the original thread. After stopping monitoring, confirm events stop. Last-seen alone does not establish a working event subscription. Recheck the inbox after downtime.</Note>}
+        {guided && !isDots && <Note>For a real round trip, send a harmless read-only request from another Parley agent. Confirm the intended {isHermes ? "Hermes profile" : isInfinitary ? "Infinitary first mate" : templateName + " session"} uses its Parley tools, acknowledges the message and replies in the same thread. A successful wake-up and last-seen alone are not a verified reply.</Note>}
       </Step>
 
       {owner && !isNew && !agent.revoked && (
