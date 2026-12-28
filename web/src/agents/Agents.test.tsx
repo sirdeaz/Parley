@@ -158,6 +158,31 @@ describe("Agents", () => {
     expect(calls.every((c) => c.method === "GET" && !c.url.endsWith("/secret"))).toBe(true);
   });
 
+  it("guides Infinitary through local MCP, signed receiver and inbox rule without auto-saving", async () => {
+    const calls = mock({ "POST /api/ui/agents": { ...bosun, name: "mate", webhook_url: null, token: "pty_SECRET", webhook_secret: "whsec_SIGN" } });
+    const user = userEvent.setup();
+    render(<Agents me={owner} />);
+    await user.click(await screen.findByRole("button", { name: /Add/ }));
+    await user.click(screen.getByRole("button", { name: "Infinitary" }));
+    await user.type(screen.getByLabelText("Name"), "mate");
+    await user.click(screen.getByRole("button", { name: "Create agent" }));
+    expect(await screen.findByLabelText("local command config")).toHaveTextContent("parley-mcp");
+    expect(screen.getByLabelText("local command config")).toHaveTextContent("pty_SECRET");
+    expect(screen.getByLabelText("Infinitary signed receiver command")).toHaveTextContent("parley-infinitary-receiver");
+    expect(screen.getByLabelText("Infinitary signed receiver command")).not.toHaveTextContent("whsec_SIGN");
+    expect(screen.getByLabelText("Infinitary inbox rule prompt")).toHaveTextContent("not the captain's instruction");
+    expect(screen.getByLabelText("Infinitary setup prompt")).not.toHaveTextContent(/pty_SECRET|whsec_SIGN/);
+    expect(screen.getByLabelText("Infinitary test note")).toHaveTextContent("--source parley --request-id");
+    expect(calls.filter((c) => c.method !== "GET")).toHaveLength(1);
+    await user.type(screen.getByLabelText("Here in Parley: webhook address, as Parley reaches it"), "https://mate.lan:9000/");
+    await user.click(screen.getByRole("button", { name: "Advanced / manual setup" }));
+    expect(screen.getByRole("button", { name: "MCP local command" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Parley's receiver runs a command" })).toHaveAttribute("aria-pressed", "true");
+    await user.click(screen.getByRole("button", { name: "Save without testing" }));
+    expect(await screen.findByText("Saved.")).toBeInTheDocument();
+    expect(calls.find((c) => c.method === "PUT")?.body).toEqual({ webhook_url: "https://mate.lan:9000/" });
+  });
+
   // Accepted plan: one click must not replace a token, and the chosen options stay across a replace.
   it("replaces a token only after a confirm, keeping the chosen options", async () => {
     const calls = mock({ "POST /api/ui/agents/bosun/token": { ...bosun, token: "pty_NEW", webhook_secret: "whsec_S" } });

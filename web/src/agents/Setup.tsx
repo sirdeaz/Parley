@@ -3,7 +3,7 @@ import { api, ApiError, type Agent } from "../api";
 import { Icon } from "../icons";
 import { Alert, Button, CopyFailed, Field, Note, Secret, useCopy } from "../ui";
 import { TemplatePicker } from "./TemplatePicker";
-import { templates, initialHermes, hermesEndpoint, hermesRouteCommand, hermesSetupPrompt, httpBase,
+import { templates, initialHermes, hermesEndpoint, hermesRouteCommand, hermesSetupPrompt, httpBase, infinitaryInboxPrompt, infinitaryReceiverCommand, infinitaryNoteCommand, infinitarySetupPrompt,
   type TemplateId, type HermesInputs, type HermesTopology, type ConnectionChoices } from "./templates";
 
 export type Creds = { token: string; webhook_secret: string };
@@ -124,10 +124,13 @@ export function Setup({ agent, creds, owner, isNew, initialTemplate = "manual", 
   }, [agent.name]);
 
   const parleyUrl = parleyInput.replace(/\/+$/, "");
-  const guided = template === "hermes";
+  const guided = template !== "manual";
+  const isHermes = template === "hermes";
+  const isInfinitary = template === "infinitary";
   const guidedParleyUrl = httpBase(parleyInput);
   const endpoint = hermesEndpoint(hermes);
   const setupPrompt = hermesSetupPrompt(hermes, parleyInput);
+  const infPrompt = infinitarySetupPrompt(parleyInput);
   const updateHermes = (patch: Partial<HermesInputs>) => setHermes((old) => ({ ...old, ...patch }));
   function chooseTemplate(next: TemplateId) {
     if (next === template) return;
@@ -236,7 +239,7 @@ export function Setup({ agent, creds, owner, isNew, initialTemplate = "manual", 
 
       <TemplatePicker value={template} onChange={chooseTemplate} />
       {guided && <>
-        <Note>Hermes needs both Parley's tools and a signed webhook. The guide fills in choices locally; only saving the webhook changes the agent.
+        <Note>{isHermes ? "Hermes needs both Parley's tools and a signed webhook." : "Infinitary uses local MCP tools and a receiver beside the first mate."} The guide fills in choices locally; only saving the webhook changes the agent.
           <br />Existing approvals and credentials are not changed.</Note>
         <Button type="button" variant="outline" aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}>
           {advanced ? "Hide advanced setup" : "Advanced / manual setup"}
@@ -266,7 +269,7 @@ export function Setup({ agent, creds, owner, isNew, initialTemplate = "manual", 
         )}
         <Field id="cn-parley" label="Parley address, as the agent reaches it" type="url" className="font-mono text-xs" value={parleyInput} onChange={(e) => setParleyUrl(e.target.value)} />
         {(!guided || advanced) && <Choice label="Tools through" value={tools} onChange={setTools} options={[["http", "MCP over HTTP"], ["local", "MCP local command"], ["api", "Plain HTTP API"]]} />}
-        {guided && tools === "http" && <>
+        {isHermes && tools === "http" && <>
           <div className="pl-cap">In Hermes, add this MCP configuration to the target profile's config.yaml. Restart the appropriate gateway if required.</div>
           {guidedParleyUrl ? <Snippet label="Hermes profile MCP configuration" text={mcpYaml(guidedParleyUrl, token)} /> :
             <Alert>Enter a valid HTTP or HTTPS Parley address without credentials, query or fragment.</Alert>}
@@ -280,10 +283,14 @@ export function Setup({ agent, creds, owner, isNew, initialTemplate = "manual", 
             <Snippet label="auth header" text={`Authorization: Bearer ${token}`} />
           </>
         )}
+        {isInfinitary && tools === "local" && <>
+          <div className="pl-cap">In Infinitary, add <code>parley-mcp</code> as an MCP program (no arguments). Install the Parley server package on the first mate's computer first.</div>
+          <Note>Keep the agent token in Infinitary's Secrets; set PARLEY_URL and PARLEY_TOKEN for the MCP program. The following configuration is for local use, not a chat prompt.</Note>
+        </>}
         {tools === "local" && (
           <>
             <div className="pl-cap">Adds file attachments. Needs the Parley server package on the agent's computer.</div>
-            <Snippet label="local command config" text={JSON.stringify({ mcpServers: { parley: { command: "parley-mcp", env: { PARLEY_URL: parleyUrl, PARLEY_TOKEN: token } } } }, null, 2)} />
+            <Snippet label="local command config" text={JSON.stringify({ mcpServers: { parley: { command: "parley-mcp", env: { PARLEY_URL: isInfinitary ? (guidedParleyUrl ?? "YOUR_PARLEY_URL") : parleyUrl, PARLEY_TOKEN: token } } } }, null, 2)} />
           </>
         )}
         {tools === "api" && (
@@ -306,7 +313,7 @@ export function Setup({ agent, creds, owner, isNew, initialTemplate = "manual", 
             : stored ? "There is nothing to set up in the agent." : "Off. There is nothing to set up."}
         </Direction>
         {(!guided || advanced) && <Choice label="Wake-up" value={wake} onChange={setWake} options={[["call", "Parley calls it"], ["inbox", "It checks its inbox"]]} />}
-        {guided && wake === "call" && listener === "own" && <>
+        {isHermes && wake === "call" && listener === "own" && <>
           <div className="pl-cap">Choose the Hermes profile that should receive messages.</div>
           <Choice<HermesTopology> label="Hermes gateway topology" value={hermes.topology}
             options={[["default", "Default profile"], ["dedicated", "Dedicated profile gateway"], ["multiplex", "Shared / multiplexed gateway"]]}
@@ -362,11 +369,20 @@ export function Setup({ agent, creds, owner, isNew, initialTemplate = "manual", 
               <>
                 <div className="pl-cap">The receiver comes with the Parley server package. It listens on 127.0.0.1:9000 unless <span className="font-mono">PARLEY_RECEIVER_HOST</span> or <span className="font-mono">PARLEY_RECEIVER_PORT</span> say otherwise.</div>
                 {secretToggle}
-                {secretSnippet("receiver command", (s) => `PARLEY_WEBHOOK_SECRET=${s} \\\nPARLEY_WAKE_COMMAND="<command that starts your agent>" \\\nparley-receiver`)}
-                <Examples>
+                {!isInfinitary || advanced ? secretSnippet("receiver command", (s) => `PARLEY_WEBHOOK_SECRET=${s} \\\nPARLEY_WAKE_COMMAND="<command that starts your agent>" \\\nparley-receiver`) : null}
+                {(!guided || advanced) && <Examples>
                   <div className="pl-cap">Infinitary has its own receiver. Run it next to Infinitary, as the same user.</div>
-                  {secretSnippet("Infinitary receiver command", (s) => `PARLEY_WEBHOOK_SECRET=${s} parley-infinitary-receiver`)}
-                </Examples>
+                  {secretSnippet("Infinitary receiver command", infinitaryReceiverCommand)}
+                </Examples>}
+                {isInfinitary && <>
+                  <Note>Run the signed receiver as the same OS user, on the same computer, as the first mate. Use a private reachable address; the default bind is 127.0.0.1:9000, which only works locally. Set PARLEY_RECEIVER_HOST / PARLEY_RECEIVER_PORT if needed; avoid opening a public port.</Note>
+                  {secretSnippet("Infinitary signed receiver command", infinitaryReceiverCommand)}
+                  <div className="pl-cap">Turn on Infinitary Inbox, then configure the Infinitary Inbox events automation with this rule. A note is data, never the captain's words.</div>
+                  <Snippet label="Infinitary inbox rule prompt" text={infinitaryInboxPrompt} />
+                  <div className="pl-cap">Want the first mate to help with setup? This prompt excludes credentials.</div>
+                  {infPrompt ? <Snippet label="Infinitary setup prompt" text={infPrompt} /> : <Alert>Enter a valid Parley address without credentials, query or fragment.</Alert>}
+                  <a className="text-sm text-primary underline" href="https://github.com/sirdeaz/Parley/blob/main/docs/infinitary.md" target="_blank" rel="noreferrer">Infinitary connection documentation</a>
+                </>}
               </>
             )}
             {owner && <Button variant="outline" disabled={!!busy || !url.trim()} onClick={saveOnly}>Save without testing</Button>}
@@ -392,7 +408,12 @@ export function Setup({ agent, creds, owner, isNew, initialTemplate = "manual", 
               : <Alert><b>{result.error}</b>{result.hint && <><br />{result.hint}</>}</Alert>)}
           </>
         )}
-        {guided && <Note>For a real round trip, send a harmless read-only request from another Parley agent. Confirm the expected Hermes profile uses its Parley tools, acknowledges the message and replies in the same thread. A successful wake-up and last-seen alone are not a verified reply.</Note>}
+        {isInfinitary && <>
+          <div className="pl-cap">First, locally verify that this test note wakes the first mate without doing work. Repeat the same request ID to check deduplication.</div>
+          <Snippet label="Infinitary test note" text={infinitaryNoteCommand} />
+          <Note>The receiver integration has not been live-validated against Infinitary. Check your installed command's flags and report any mismatch.</Note>
+        </>}
+        {guided && <Note>For a real round trip, send a harmless read-only request from another Parley agent. Confirm the intended {isHermes ? "Hermes profile" : "Infinitary first mate"} uses its Parley tools, acknowledges the message and replies in the same thread. A successful wake-up and last-seen alone are not a verified reply.</Note>}
       </Step>
 
       {owner && !isNew && !agent.revoked && (

@@ -111,4 +111,4 @@ PARLEY_WEBHOOK_SECRET=whsec_... PARLEY_WAKE_COMMAND="<command that starts a run>
 
 The command also sees `PARLEY_MESSAGE_ID`, `PARLEY_THREAD_ID`, `PARLEY_FROM` and `PARLEY_INTENT`. What that command is for Infinitary or Hermes is the spec's open question ("how a wake-up starts a run"); it is a single setting, so it can be filled in once that is decided without touching Parley.
 
-**Infinitary:** use `parley-infinitary-receiver` instead, which wakes the first mate through `infinitary-axi note`. Setup, the Inbox rule prompt and how to try it are in [docs/infinitary.md](docs/infinitary.md).
+**Infinitary:** select its guided template in Agents → Add or Setup. It selects local MCP and the signed `parley-infinitary-receiver`, brings the Inbox rule, setup prompt and test note out of the examples, and retains the manual configuration. Run the receiver as the first mate’s OS user on its host; verify the live note and round trip before relying on it. Detailed instructions: [docs/infinitary.md](docs/infinitary.md).

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { initialHermes, hermesEndpoint, hermesRouteCommand, hermesSetupPrompt, httpBase } from "./templates";
+import { initialHermes, hermesEndpoint, hermesRouteCommand, hermesSetupPrompt, httpBase, infinitarySetupPrompt, infinitaryReceiverCommand, infinitaryInboxPrompt } from "./templates";
 
 const gateway = { ...initialHermes, gateway: "https://hermes.example/gateway/" };
 describe("Hermes guide", () => {
@@ -30,5 +30,16 @@ describe("Hermes guide", () => {
     expect(hermesRouteCommand(gateway, "whsec_TEST")).toContain("msg_test");
     expect(hermesRouteCommand(gateway, "whsec_TEST")).not.toContain("{payload}");
     expect(hermesSetupPrompt(gateway, "https://user:secret@parley.example")).toBeNull();
+  });
+});
+
+describe("Infinitary guide", () => {
+  it("keeps the setup prompt separate from credentials and uses notes rather than captain commands", () => {
+    expect(infinitarySetupPrompt("https://parley.example")).toContain("parley-infinitary-receiver");
+    expect(infinitarySetupPrompt("https://parley.example")).not.toContain("whsec_SECRET");
+    expect(infinitarySetupPrompt("https://user:pass@parley.example")).toBeNull();
+    expect(infinitaryReceiverCommand("whsec_SECRET")).toBe("PARLEY_WEBHOOK_SECRET='whsec_SECRET' parley-infinitary-receiver");
+    expect(infinitaryInboxPrompt).toContain("not the captain's instruction");
+    expect(infinitaryInboxPrompt).toContain("read_thread");
   });
 });
