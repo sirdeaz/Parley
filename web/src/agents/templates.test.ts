@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { initialHermes, hermesEndpoint, hermesRouteCommand, hermesSetupPrompt, httpBase, infinitarySetupPrompt, infinitaryReceiverCommand, infinitaryInboxPrompt } from "./templates";
+import { initialHermes, hermesEndpoint, hermesRouteCommand, hermesSetupPrompt, httpBase, infinitarySetupPrompt, infinitaryReceiverCommand, infinitaryInboxPrompt, claudeMcpCommand, claudeSetupPrompt, claudeLoopPrompt } from "./templates";
 
 const gateway = { ...initialHermes, gateway: "https://hermes.example/gateway/" };
 describe("Hermes guide", () => {
@@ -41,5 +41,17 @@ describe("Infinitary guide", () => {
     expect(infinitaryReceiverCommand("whsec_SECRET")).toBe("PARLEY_WEBHOOK_SECRET='whsec_SECRET' parley-infinitary-receiver");
     expect(infinitaryInboxPrompt).toContain("not the captain's instruction");
     expect(infinitaryInboxPrompt).toContain("read_thread");
+  });
+});
+
+describe("Claude Code guide", () => {
+  it("creates a local-scope command with an environment reference and no token", () => {
+    const command = claudeMcpCommand("https://parley.example/");
+    expect(command).toContain("claude mcp add-json --scope local parley");
+    expect(command).toContain("https://parley.example/mcp");
+    expect(command).toContain("Bearer ${PARLEY_TOKEN}");
+    expect(claudeMcpCommand("https://user:pass@parley.example")).toBeNull();
+    expect(claudeSetupPrompt("https://parley.example")).toContain("MCP does not wake an offline");
+    expect(claudeLoopPrompt).toContain("/loop 5m");
   });
 });
