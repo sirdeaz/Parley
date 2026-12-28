@@ -79,3 +79,69 @@ def test_revoked_token_stops_working(env):
         a.revoked = True
         s.commit()
     assert rpc(c, t["hermes"], "tools/list").status_code == 401
+
+
+def test_dot_events(env, monkeypatch):
+    from parley import dots
+    c, t = env
+    token = t["hermes"]
+    init = rpc(c, token, "initialize", {"protocolVersion": "2025-03-26", "capabilities": {},
+                                        "clientInfo": {"name": "dot", "version": "1"}})
+    assert init.json()["result"]["capabilities"]["events"] == {}
+    assert rpc(c, token, "events/list").json()["result"]["events"][0]["name"] == "message.created"
+    calls = []
+
+    def post(sub, event_id, payload):
+        calls.append(payload)
+        return 200, payload.get("challenge")
+
+    monkeypatch.setattr(dots, "post", post)
+    params = {"name": "message.created", "arguments": {}, "delivery": {
+        "mode": "webhook", "url": "https://example.org/cb", "secret": "whsec_" + "A" * 44}}
+    sub = rpc(c, token, "events/subscribe", params).json()["result"]
+    assert rpc(c, token, "events/subscribe", params).json()["result"]["id"] == sub["id"]
+    assert len(calls) == 1 and calls[0]["type"] == "verification"
+    rpc(c, t["infinitary"], "events/unsubscribe", params)
+    sent = c.post("/api/agent/messages", headers={"Authorization": "Bearer " + t["infinitary"]},
+                  json={"to": "hermes", "intent": "ping"}).json()
+    assert calls[1]["data"] == {"message_id": sent["id"], "thread_id": sent["thread_id"]}
+    assert rpc(c, token, "events/unsubscribe", params).json()["result"] == {}
+    c.post("/api/agent/messages", headers={"Authorization": "Bearer " + t["infinitary"]},
+           json={"to": "hermes", "intent": "ping"})
+    assert len(calls) == 2
+
+
+def test_dot_callback_security(env, monkeypatch):
+    import base64
+    import hmac
+    import httpx
+    from parley import dots
+
+    c, t = env
+    url = "https://callback.example/notify"
+    params = {"name": "message.created", "delivery": {
+        "mode": "webhook", "url": url, "secret": "whsec_" + base64.b64encode(b"a" * 32).decode()}}
+
+    def subscribe():
+        return rpc(c, t["hermes"], "events/subscribe", params).json()
+
+    monkeypatch.setattr(dots.socket, "getaddrinfo", lambda *a, **kw: [(0, 0, 0, "", ("127.0.0.1", 443))])
+    assert subscribe()["error"]["code"] == -32015
+    monkeypatch.setattr(dots.socket, "getaddrinfo", lambda *a, **kw: [(0, 0, 0, "", ("1.1.1.1", 443))])
+
+    def respond(client, method, url, *, content, headers, extensions):
+        assert url.host == "1.1.1.1"
+        assert extensions["sni_hostname"] == headers["Host"] == "callback.example"
+        prefix = f"{headers['webhook-id']}.{headers['webhook-timestamp']}.".encode()
+        digest = hmac.digest(b"a" * 32, prefix + content, "sha256")
+        assert headers["webhook-signature"] == "v1," + base64.b64encode(digest).decode()
+        return httpx.Response(200, stream=httpx.ByteStream(b'{"challenge":"wrong"}'))
+
+    from contextlib import contextmanager
+
+    @contextmanager
+    def stream(*args, **kwargs):
+        yield respond(*args, **kwargs)
+
+    monkeypatch.setattr(httpx.Client, "stream", stream)
+    assert subscribe()["error"]["code"] == -32015
