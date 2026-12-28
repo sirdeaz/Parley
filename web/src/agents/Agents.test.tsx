@@ -94,6 +94,70 @@ describe("Agents", () => {
     expect(calls.find((c) => c.method === "PUT")).toMatchObject({ url: "/api/ui/agents/purser/webhook", body: { webhook_url: "http://10.0.0.7:8644/hook" } });
   });
 
+  it("guides a new Hermes agent, preserves credentials, and saves only on explicit action", async () => {
+    const calls = mock({
+      "POST /api/ui/agents": { ...bosun, name: "luke", webhook_url: null, token: "pty_SECRET", webhook_secret: "whsec_SIGN" },
+      "POST /api/ui/agents/luke/test": { ok: true, status: 200, error: null, hint: null },
+    });
+    const user = userEvent.setup();
+    render(<Agents me={owner} />);
+    await user.click(await screen.findByRole("button", { name: /Add/ }));
+    await user.click(screen.getByRole("button", { name: "Hermes" }));
+    await user.type(screen.getByLabelText("Name"), "luke");
+    expect(screen.queryByLabelText("Webhook address (optional)")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Create agent" }));
+    expect(await screen.findByLabelText("Hermes profile MCP configuration")).toHaveTextContent("Bearer pty_SECRET");
+    expect(screen.queryByRole("group", { name: "Tools through" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Shared / multiplexed gateway" }));
+    await user.type(screen.getByLabelText("Hermes profile name"), "luke");
+    await user.type(screen.getByLabelText("Hermes gateway address, as Parley reaches it"), "https://hermes.lan:8644");
+    const address = "https://hermes.lan:8644/p/luke/webhooks/parley";
+    expect(screen.getByLabelText("Generated Hermes webhook address")).toHaveTextContent(address);
+    const prompt = screen.getByLabelText("Hermes setup prompt");
+    expect(prompt).toHaveTextContent(address);
+    expect(prompt).not.toHaveTextContent("pty_SECRET");
+    expect(prompt).not.toHaveTextContent("whsec_SIGN");
+    expect(screen.getByLabelText("Hermes guided route command")).toHaveTextContent("--route-profile 'luke'");
+    expect(screen.getByLabelText("Hermes guided route command")).not.toHaveTextContent("whsec_SIGN");
+    await user.click(screen.getByRole("button", { name: "Use generated address" }));
+    expect(calls.filter((c) => c.method !== "GET")).toEqual([{ url: "/api/ui/agents", method: "POST", body: { name: "luke", webhook_url: null } }]);
+    await user.click(screen.getByRole("button", { name: "Advanced / manual setup" }));
+    expect(screen.getByRole("button", { name: "MCP over HTTP" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByLabelText("Here in Parley: webhook address, as Parley reaches it")).toHaveValue(address);
+    await user.click(screen.getByRole("button", { name: "Save and test wake-up" }));
+    expect(await screen.findByText(/This does not prove that the correct profile handled it or replied/)).toBeInTheDocument();
+    expect(calls.find((c) => c.method === "PUT")?.body).toEqual({ webhook_url: address });
+    expect(calls.filter((c) => c.url.endsWith("/token") || c.url.endsWith("/approval"))).toHaveLength(0);
+  });
+
+  it("lets a returning non-owner consult the guide without revealing secrets or altering a saved address", async () => {
+    const calls = mock({ "GET /api/ui/agents": [returning] });
+    const user = userEvent.setup();
+    render(<Agents me={{ ...owner, is_owner: false }} />);
+    await user.click(await screen.findByText("bosun"));
+    await user.click(screen.getByRole("button", { name: "Hermes" }));
+    await user.type(screen.getByLabelText("Hermes gateway address, as Parley reaches it"), "https://new.lan");
+    expect(screen.getByLabelText("Hermes guided route command")).toHaveTextContent("YOUR_SIGNING_SECRET");
+    expect(screen.queryByRole("button", { name: "Use generated address" })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Here in Parley: webhook address, as Parley reaches it")).toHaveValue(bosun.webhook_url);
+    expect(screen.queryByRole("button", { name: /Replace|Show|Save|Revoke/ })).not.toBeInTheDocument();
+    expect(calls.every((c) => c.method === "GET" && !c.url.endsWith("/secret"))).toBe(true);
+  });
+
+  it("opens a guide on an existing agent without applying its suggested webhook or rotating its token", async () => {
+    const calls = mock();
+    const user = userEvent.setup();
+    render(<Agents me={owner} />);
+    await user.click(await screen.findByText("bosun"));
+    await user.click(screen.getByRole("button", { name: "Hermes" }));
+    expect(screen.getByLabelText("Here in Parley: webhook address, as Parley reaches it")).toHaveValue(bosun.webhook_url);
+    await user.type(screen.getByLabelText("Hermes gateway address, as Parley reaches it"), "https://new.lan");
+    expect(screen.getByLabelText("Here in Parley: webhook address, as Parley reaches it")).toHaveValue(bosun.webhook_url);
+    await user.click(screen.getByRole("button", { name: "Custom / manual" }));
+    expect(screen.getByLabelText("Here in Parley: webhook address, as Parley reaches it")).toHaveValue(bosun.webhook_url);
+    expect(calls.every((c) => c.method === "GET" && !c.url.endsWith("/secret"))).toBe(true);
+  });
+
   // Accepted plan: one click must not replace a token, and the chosen options stay across a replace.
   it("replaces a token only after a confirm, keeping the chosen options", async () => {
     const calls = mock({ "POST /api/ui/agents/bosun/token": { ...bosun, token: "pty_NEW", webhook_secret: "whsec_S" } });
