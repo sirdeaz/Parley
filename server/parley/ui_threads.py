@@ -61,6 +61,18 @@ def thread(thread_id: str, _: User = Depends(auth.current_user), s: Session = De
         for m in msgs]}
 
 
+@router.post("/threads/{thread_id}/done", dependencies=write)
+def mark_done(thread_id: str, user: User = Depends(auth.current_user), s: Session = Depends(get_session)):
+    t = s.get(Thread, thread_id)
+    if not t:
+        raise HTTPException(404, "Unknown thread")
+    if t.status != "done":
+        t.status, t.updated_at = "done", now()
+        s.add(Event(kind="thread.status", actor=user.email, thread_id=t.id, data_json=json.dumps({"status": "done"})))
+        s.commit()
+    return {"id": t.id, "status": t.status}
+
+
 @router.get("/attachments/{attachment_id}")
 def attachment(attachment_id: str, _: User = Depends(auth.current_user), s: Session = Depends(get_session)):
     att = s.get(Attachment, attachment_id)

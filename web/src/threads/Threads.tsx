@@ -17,12 +17,12 @@ export function Threads({ selected, onSelect, onOpenApprovals }:
   const [status, setStatus] = useState<"all" | ThreadStatus>("all");
   const [agent, setAgent] = useState<string | null>(null);
 
+  const load = async () => { try { setRows(await api<ThreadRow[]>("/threads")); } catch { /* keep */ } };
   useEffect(() => {
-    const load = async () => { try { setRows(await api<ThreadRow[]>("/threads")); } catch { /* keep */ } };
     load();
     const i = setInterval(load, 5000);
     return () => clearInterval(i);
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const all = rows ?? [];
   const agents = [...new Set(all.flatMap((r) => r.agents))].filter((a) => a !== "parley").sort();
@@ -75,7 +75,7 @@ export function Threads({ selected, onSelect, onOpenApprovals }:
     <div className="lg:grid lg:grid-cols-[var(--list-pane-width)_1fr] lg:items-start">
       {list}
       <div className={`${selected ? "" : "hidden lg:block"} min-w-0 lg:border-l lg:border-border lg:min-h-[calc(100dvh-2rem)]`}>
-        {selected ? <ThreadView id={selected} onBack={() => onSelect(null)} onOpenApprovals={onOpenApprovals} />
+        {selected ? <ThreadView id={selected} onBack={() => onSelect(null)} onOpenApprovals={onOpenApprovals} onChanged={load} />
           : <p className="p-8 text-sm text-muted-foreground">Select a thread to read it.</p>}
       </div>
     </div>

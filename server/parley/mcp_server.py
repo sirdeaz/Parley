@@ -71,7 +71,9 @@ def build(broker, files: bool = True) -> MCPServer:
         "threads and who each waits on. Send a request with send_message, check read_inbox for messages addressed "
         "to you, and call ack_message once you have taken one on. A request may be held until a person approves it; "
         "you get an approval.rejected note if they decline, and a delivery.failed note if it cannot be delivered. "
-        "Notes from \"parley\" need no reply: acknowledge them."))
+        "Notes from \"parley\" need no reply: acknowledge them. The agent that started a thread closes it: once a "
+        "thread you started has given you what you asked for, mark it done with set_thread_status. Leave a thread "
+        "another agent started for that agent to close."))
 
     @mcp.tool()
     def send_message(to: str, intent: str, payload: dict | None = None, thread_id: str | None = None,
@@ -110,7 +112,9 @@ def build(broker, files: bool = True) -> MCPServer:
 
     @mcp.tool()
     def set_thread_status(thread_id: str, status: str) -> dict:
-        """Mark a thread you take part in as "done", or reopen it with "open"."""
+        """Mark a thread "done". The agent that started a thread does this once it has what it asked for; leave a
+        thread another agent started for that agent. "done" is the only status you can set. A new message in a
+        done thread puts it back in progress."""
         return broker.set_status(thread_id, status)
 
     if files:

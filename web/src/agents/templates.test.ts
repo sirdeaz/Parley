@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { initialHermes, hermesEndpoint, hermesRouteCommand, hermesSetupPrompt, httpBase, infinitarySetupPrompt, infinitaryReceiverCommand, infinitaryInboxPrompt, claudeMcpCommand, claudeSetupPrompt, claudeLoopPrompt, dotsMcpUrl, dotsSetupPrompt, dotsMonitorPrompt, dotsManualPrompt } from "./templates";
+import { initialHermes, hermesEndpoint, hermesRouteCommand, hermesSetupPrompt, httpBase, infinitarySetupPrompt, infinitaryReceiverCommand, infinitaryInboxPrompt, claudeMcpCommand, claudeSetupPrompt, claudeLoopPrompt, dotsMcpUrl, dotsSetupPrompt, dotsMonitorPrompt, dotsManualPrompt, claudeInboxPrompt } from "./templates";
+import { subscribeCommand } from "./Setup";
 
 const gateway = { ...initialHermes, gateway: "https://hermes.example/gateway/" };
 describe("Hermes guide", () => {
@@ -64,5 +65,21 @@ describe("OpenAI Dots guide", () => {
     expect(dotsSetupPrompt("https://parley.example")).toContain("ChatGPT manages the signed callback");
     expect(dotsMonitorPrompt).toContain("message.created");
     expect(dotsManualPrompt).toContain("Do not start a subscription");
+  });
+});
+
+// The captain's rule: the agent that started a thread closes it, stated in every wake-up and inbox prompt shown.
+describe("closing rule in prompts", () => {
+  it.each([
+    ["Hermes route command", subscribeCommand("whsec_TEST")],
+    ["guided Hermes route command", hermesRouteCommand(gateway, "whsec_TEST")],
+    ["Infinitary inbox rule", infinitaryInboxPrompt],
+    ["Claude Code inbox prompt", claudeInboxPrompt],
+    ["Claude Code session loop", claudeLoopPrompt],
+    ["Dots monitor prompt", dotsMonitorPrompt],
+    ["Dots manual prompt", dotsManualPrompt],
+  ])("is in the %s", (_name, text) => {
+    expect(text).toContain("Once a thread you started has given you what you asked for, mark it done with set_thread_status.");
+    expect(text).toContain("Leave a thread another agent started for that agent to close.");
   });
 });

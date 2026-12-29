@@ -15,7 +15,9 @@ from .db import get_engine
 HERMES_PROMPT = (
     "Parley message {id} from {from} in thread {thread_id} (intent: {intent}). Payload: {payload}. "
     "Use your parley tools: call ack_message, do the work, then reply with send_message "
-    "(to {from}, thread_id {thread_id}, parent_id {id}). read_inbox shows anything you missed.")
+    "(to {from}, thread_id {thread_id}, parent_id {id}). read_inbox shows anything you missed. "
+    "Once a thread you started has given you what you asked for, mark it done with set_thread_status. "
+    "Leave a thread another agent started for that agent to close.")
 
 
 def hermes_mcp_yaml(parley_url, token):

@@ -12,6 +12,7 @@ SYSTEM = "parley"
 RELEASED = ("auto", "approved")
 _STATUS_AFTER = {"approval.requested": "waiting_approval", "approval.approved": "in_progress",
                  "approval.rejected": "open", "delivery.failed": "failed", "delivery.retry": "in_progress"}
+_LEAVES_DONE = ("approval.rejected", "delivery.failed")  # outcomes Parley reports: a done thread stays done
 
 
 def visible(m: Message, agent: str) -> bool:
@@ -33,8 +34,13 @@ def thread_state(s: Session, t: Thread, every: list[Message], mine: list[Message
     for e in s.exec(select(Event).where(Event.thread_id == t.id).order_by(Event.id)).all():
         if e.kind == "thread.status":
             status = json.loads(e.data_json)["status"]
+        elif e.message_id in ids and e.kind == "message.sent":
+            if status == "done" and e.actor != SYSTEM:
+                status = "in_progress"
+            continue  # the message's own time is already counted
         elif e.message_id in ids and e.kind in _STATUS_AFTER:
-            status = _STATUS_AFTER[e.kind]
+            if not (status == "done" and e.kind in _LEAVES_DONE):
+                status = _STATUS_AFTER[e.kind]
         else:
             continue
         updated = max(updated, e.at)

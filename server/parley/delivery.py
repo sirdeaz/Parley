@@ -105,7 +105,9 @@ def deliver(message_id: str, client: httpx.Client | None = None) -> None:
                                                     "note": NO_REPLY}))
             s.add(fail)
             thread = s.get(Thread, m.thread_id)
-            thread.status, thread.updated_at = "failed", now()
+            if thread.status != "done":  # Parley's notice does not reopen a closed thread
+                thread.status = "failed"
+            thread.updated_at = now()
             s.flush()
             _log(s, "message.sent", fail, to=m.sender, intent="delivery.failed")
             s.commit()
