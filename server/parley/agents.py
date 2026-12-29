@@ -17,18 +17,20 @@ from .visibility import SYSTEM
 log = logging.getLogger("parley")
 
 
-def mark_seen(agent_id: str) -> None:
+def mark_seen(agent_id: str, token_hash: str) -> None:
     """Never fails the agent's call: a locked database costs only the timestamp."""
     try:
         with Session(get_engine()) as s:
             last = s.get(LastSeen, agent_id)
             if last and time.time() - last.at < 30:  # seconds; reading spares SQLite's one write lock
                 return
+            # a call let in just before its key was replaced must not speak for the new key
+            current = select(Agent.id, literal(time.time())).where(Agent.id == agent_id, Agent.token_hash == token_hash)
             # one statement: an agent's first two calls can arrive together
-            row = insert(LastSeen).values(agent_id=agent_id, at=time.time())
+            row = insert(LastSeen).from_select(["agent_id", "at"], current)
             s.exec(row.on_conflict_do_update(index_elements=["agent_id"], set_={"at": row.excluded.at}))
             # same transaction: a recent LastSeen, which returns early above, then implies this row
-            s.exec(insert(FirstContact).values(agent_id=agent_id, at=time.time()).on_conflict_do_nothing())
+            s.exec(insert(FirstContact).from_select(["agent_id", "at"], current).on_conflict_do_nothing())
             s.commit()
     except SQLAlchemyError:
         log.warning("Could not record when agent %s was seen", agent_id, exc_info=True)
@@ -99,5 +101,5 @@ def current_agent(
     agent = session.exec(select(Agent).where(Agent.token_hash == hash_token(token))).first()
     if not agent or agent.revoked:
         raise HTTPException(401, "Invalid agent token")
-    mark_seen(agent.id)
+    mark_seen(agent.id, agent.token_hash)
     return agent

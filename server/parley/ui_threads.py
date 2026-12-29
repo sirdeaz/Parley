@@ -8,7 +8,7 @@ import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
-from sqlmodel import Session, select
+from sqlmodel import Session, func, select
 from sqlalchemy.orm import object_session
 
 from . import auth, storage
@@ -134,17 +134,16 @@ def last_delivery(s: Session, a: Agent) -> dict | None:
     goes with retention."""
     if not a.webhook_url:
         return None
-    want = (a.id, url_key(a.webhook_url))
-    rows = s.exec(select(Event).join(Message, Message.id == Event.message_id)
-                  .where(Event.kind.in_(["delivery.ok", "delivery.error"]), Message.recipient == a.name)
-                  .order_by(Event.id.desc()))
-    for row in rows:
-        data = json.loads(row.data_json)
-        if (data.get("agent"), data.get("url")) == want:
-            at = row.at.replace(tzinfo=timezone.utc)  # SQLite drops the zone
-            return {"id": row.id, "ok": row.kind == "delivery.ok", "error": data.get("error"),
-                    "seconds_ago": max(0, int((now() - at).total_seconds()))}
-    return None
+    row = s.exec(select(Event).join(Message, Message.id == Event.message_id)
+                 .where(Event.kind.in_(["delivery.ok", "delivery.error"]), Message.recipient == a.name,
+                        func.json_extract(Event.data_json, "$.agent") == a.id,
+                        func.json_extract(Event.data_json, "$.url") == url_key(a.webhook_url))
+                 .order_by(Event.id.desc()).limit(1)).first()
+    if not row:
+        return None
+    at = row.at.replace(tzinfo=timezone.utc)  # SQLite drops the zone
+    return {"id": row.id, "ok": row.kind == "delivery.ok", "error": json.loads(row.data_json).get("error"),
+            "seconds_ago": max(0, int((now() - at).total_seconds()))}
 
 
 def agent_view(a: Agent) -> dict:
@@ -252,8 +251,8 @@ def test_webhook(name: str, id: str | None = None, _: User = Depends(auth.owner_
     if not a.webhook_url:
         raise HTTPException(422, "Enter the agent's address first.")
     result = _ping(a)
-    # message notices up to `after` are older than this test; a later one says more than it does
-    return {**result, "after": (last_delivery(s, a) or {}).get("id", 0)}
+    # `url` is what was tried; message notices up to `after` are older than this test
+    return {**result, "url": a.webhook_url, "after": (last_delivery(s, a) or {}).get("id", 0)}
 
 
 def _ping(a: Agent) -> dict:

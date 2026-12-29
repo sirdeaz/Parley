@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { agentPath, api, type Agent } from "../api";
 import { Button, Field } from "../ui";
 import { NotifyChoice, SaveNotify, TestOutcome, useNotify } from "./notify";
@@ -8,10 +8,11 @@ import { helpRequest, httpBase, lookWords, templates } from "./templates";
 
 /** Add an agent's second half, and "Finish setting up": the screen an agent has until it first reaches
  *  Parley. `initial` is the template picked while adding it; Parley does not remember the pick. */
-export function SettingUp({ agent, creds, owner, initial, creating, header, onToken, onChanged, onDone, onLeave, onDeleted }: {
+export function SettingUp({ agent, creds, owner, initial, creating, header, onHeard, onToken, onChanged, onDone, onLeave, onDeleted }: {
   agent: Agent; creds: Creds | null; owner: boolean; initial: string | null; header: Header;
   /** Part of adding the agent, rather than a return to finish. */
   creating: boolean;
+  onHeard: () => void;
   onToken: (c: Creds | null) => void; onChanged: () => void; onDone: () => void; onLeave: () => void; onDeleted: () => void;
 }) {
   const [live, setLive] = useLive(agent);
@@ -21,10 +22,11 @@ export function SettingUp({ agent, creds, owner, initial, creating, header, onTo
   const template = templates.find((t) => t.id === picked) ?? null;
   const run = useRun();
   const secrets = useSecrets(agent, creds, owner, run);
-  const n = useNotify(agent, agent.webhook_url, template, onChanged);
+  const n = useNotify(agent, live.webhook_url, template, (a) => { setLive(a); onChanged(); });
   const name = agent.name;
 
   const heard = !!live.set_up;
+  useEffect(() => { if (heard) onHeard(); }, [heard]);
   const parley = httpBase(parleyInput);
   const ctx = { name, parley: parley ?? "", address: n.address, fields: n.fields };
   function choose(id: string) {

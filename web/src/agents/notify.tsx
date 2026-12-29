@@ -5,34 +5,42 @@ import { Alert, Button, Field } from "../ui";
 import { Blocks, Choice, Fold, SecretRow, SecretSnippet, Snippet, type Run, type Secrets } from "./parts";
 import { helperCommand, lookWords, timerExample, type Ctx, type Listener, type Template, type Wake } from "./templates";
 
-/** `after` is the newest message notice Parley knew of when the test ran. */
-export type TestResult = { ok: boolean; status: number | null; error: string | null; hint: string | null; after: number };
+/** `url` is the address tried; `after` the newest message notice Parley knew of when the test ran. */
+export type TestResult = { ok: boolean; status: number | null; error: string | null; hint: string | null; url: string; after: number };
 
 const initialFields = (t: Template | null): Record<string, string> => Object.fromEntries((t?.fields ?? []).map((f) => [f.id, f.initial]));
 
-/** What is chosen on screen. Parley saves one thing of it: the address it calls, or none. */
-export function useNotify(agent: Agent, saved: string | null, template: Template | null, onSaved: () => void) {
-  const [stored, setStored] = useState(saved);
+/** What is chosen on screen. Parley saves one thing of it: the address it calls, or none. `saved` is that
+ *  address as Parley has it now. */
+export function useNotify(agent: Agent, saved: string | null, template: Template | null, onSaved: (a: Agent) => void) {
   const [wake, setWake] = useState<Wake>(saved ? "call" : template?.wake ?? "inbox");
   const [address, setAddressValue] = useState(saved ?? "");
   const [listener, setListener] = useState<Listener>(template?.listener ?? "agent");
   const [fields, setFields] = useState(() => initialFields(template));
   const [result, setResult] = useState<TestResult | null>(null);
   const [done, setDone] = useState(false);
+  const [seen, setSeen] = useState(saved);
+  // saved here or in another tab: an untouched draft follows it, an edited one stays
+  if (saved !== seen) {
+    setSeen(saved);
+    if (address === (seen ?? "")) {
+      setAddressValue(saved ?? "");
+      if (wake === (seen ? "call" : "inbox")) setWake(saved ? "call" : "inbox");
+    }
+  }
 
   const edit = () => { setResult(null); setDone(false); };
   function choose(t: Template) {
     setListener(t.listener); setFields(initialFields(t)); edit();
-    if (!stored) setWake(t.wake);
+    if (!saved) setWake(t.wake);
   }
   const endpoint = template?.endpoint && address.trim() ? template.endpoint(address, fields) : { url: address.trim(), error: null };
   async function put(url: string) {
-    await api(agentPath(agent, "/webhook"), { method: "PUT", body: { webhook_url: url } });
-    setStored(url.trim() || null);
-    onSaved();
+    onSaved(await api<Agent>(agentPath(agent, "/webhook"), { method: "PUT", body: { webhook_url: url } }));
   }
   return {
-    stored, wake, address, listener, fields, result, done, endpoint, choose,
+    stored: saved, wake, address, listener, fields, done, endpoint, choose,
+    result: result && result.url === saved ? result : null,
     setWake: (w: Wake) => { setWake(w); edit(); },
     setAddress: (v: string) => { setAddressValue(v); edit(); },
     setListener: (l: Listener) => { setListener(l); edit(); },
@@ -48,7 +56,6 @@ export function useNotify(agent: Agent, saved: string | null, template: Template
       setResult(null); setDone(false);
       await put(endpoint.url ?? "");
       setResult(await api<TestResult>(agentPath(agent, "/test"), { method: "POST" }));
-      onSaved();
     }),
     test: (run: Run, at: string) => run.run(at, async () => {
       setResult(await api<TestResult>(agentPath(agent, "/test"), { method: "POST" }));

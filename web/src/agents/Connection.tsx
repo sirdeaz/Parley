@@ -18,7 +18,7 @@ export function Connection({ agent, creds, owner, header, onToken, onChanged, on
   const [keyDone, setKeyDone] = useState(false);
   const run = useRun();
   const secrets = useSecrets(agent, creds, owner, run);
-  const n = useNotify(agent, agent.webhook_url, null, onChanged);
+  const n = useNotify(agent, live.webhook_url, null, (a) => { setLive(a); onChanged(); });
   const name = agent.name;
   const parley = httpBase(parleyInput);
   const ctx = { name, parley: parley ?? "", address: n.address, fields: n.fields };

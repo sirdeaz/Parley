@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
 from parley import auth, db, delivery
-from parley.agents import create_agent
+from parley.agents import create_agent, mark_seen
 from parley.auth_models import SetupCode, User, utcnow
 from parley.models import Agent, EventSubscription, FirstContact, LastSeen, Message
 
@@ -220,3 +220,37 @@ def test_a_screen_left_open_cannot_act_on_a_new_agent_of_the_same_name(env):
     assert (got["revoked"], got["webhook_url"], got["approval_mode"]) == (False, "http://atlas.test/hook", "auto")
     assert agents.get("/api/agent/inbox", headers=key).status_code == 200
     assert ui.delete(f"{path}?id={got['id']}", headers=H).status_code == 200
+
+
+def test_a_call_let_in_with_the_replaced_key_is_not_contact_with_the_new_one(env):
+    # Review finding: a slow call authenticated just before the key change records after it.
+    ui, _ = env
+    add(ui, "atlas")
+    with Session(db.get_engine()) as s:
+        a = s.exec(select(Agent).where(Agent.name == "atlas")).one()
+        agent_id, old = a.id, a.token_hash
+    assert ui.post("/api/ui/agents/atlas/token", headers=H).status_code == 200
+    mark_seen(agent_id, old)
+    got = view(ui, "atlas")
+    assert (got["set_up"], got["last_seen_seconds"]) == (False, None)
+
+
+def test_choosing_only_when_you_ask_between_attempts_stops_the_wake_up(env, monkeypatch):
+    # Review finding: the retry reads the agent again and must not post to an address that is gone.
+    ui, agents = env
+    add(ui, "atlas", "http://atlas.test/hook")
+    other = add(ui, "bosun")
+    real, calls = httpx.Client, []
+
+    def answer(req):
+        calls.append(str(req.url))
+        ui.put("/api/ui/agents/atlas/webhook", headers=H, json={"webhook_url": None})
+        return httpx.Response(500)
+
+    monkeypatch.setattr(delivery.httpx, "Client", lambda *a, **k: real(transport=httpx.MockTransport(answer)))
+    r = agents.post("/api/agent/messages", headers=other, json={"to": "atlas", "intent": "note"})
+    assert r.status_code == 201
+    assert calls == ["http://atlas.test/hook"]
+    with Session(db.get_engine()) as s:
+        assert s.get(Message, r.json()["id"]).state == "pending"
+

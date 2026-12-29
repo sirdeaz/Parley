@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { agentPath, api, ApiError, type Agent, type AgentMode, type Me } from "../api";
 import { Icon } from "../icons";
 import { hueFor } from "../parts";
@@ -107,6 +107,8 @@ function Detail({ agent, added, owner, reload, onBack }: { agent: Agent; added: 
   const [creds, setCreds] = useState<Creds | null>(added ? { token: added.agent.token, webhook_secret: added.agent.webhook_secret } : null);
   const [settingUp, setSettingUp] = useState(!agent.set_up);
   const [fresh, setFresh] = useState(!!added);
+  // the setting-up screen hears of the first call before the list does
+  const heard = useRef(false);
   const first = settingUp ? "Finish setting up" : "Connection";
   const header: Header = (title: string, chip: Chip) => (
     <>
@@ -125,7 +127,7 @@ function Detail({ agent, added, owner, reload, onBack }: { agent: Agent; added: 
     <div className="pl-tabs mx-4" role="tablist">
       {([["conn", first], ["appr", "Approvals"]] as const).map(([id, label]) => (
         <button key={id} role="tab" aria-selected={tab === id} type="button"
-          onClick={() => { setTab(id); if (agent.set_up) setSettingUp(false); }}
+          onClick={() => { setTab(id); if (id === "appr" && (agent.set_up || heard.current)) setSettingUp(false); }}
           className={`border-0 bg-transparent px-0 py-2 text-label font-semibold ${tab === id ? "-mb-px text-foreground" : "text-muted-foreground"}`}
           style={{ borderBottom: tab === id ? "2px solid var(--primary)" : "2px solid transparent" }}>{label}</button>
       ))}
@@ -136,6 +138,7 @@ function Detail({ agent, added, owner, reload, onBack }: { agent: Agent; added: 
       {tab === "appr" ? <>{header(agent.name, chipFor(agent))}
         <Approvals key={agent.name} agent={agent} reload={reload} /></>
         : settingUp ? <SettingUp agent={agent} creds={creds} owner={owner} initial={added?.template ?? null} creating={fresh} header={header}
+          onHeard={() => { heard.current = true; reload(); }}
           onToken={(c) => { setCreds(c); reload(); }} onChanged={reload} onLeave={onBack} onDeleted={onBack}
           onDone={() => { setSettingUp(false); setFresh(false); setCreds(null); reload(); }} />
         : <Connection agent={agent} creds={creds} owner={owner} header={header} onToken={setCreds} onChanged={reload} onDeleted={onBack} />}
@@ -153,8 +156,13 @@ export function Agents({ me }: { me: Me }) {
 
   const load = useCallback(async () => { try { setAgents(await api<Agent[]>("/agents")); } catch { /* keep */ } }, []);
   useEffect(() => { load(); }, [load]);
-  // which screen an agent gets is settled as it opens, so the list is asked again first
-  const openAgent = async (id: string) => { await load(); setOpen(id); };
+  const [unopened, setUnopened] = useState("");
+  // which screen an agent gets is settled as it opens, so never from a list that may be old
+  const openAgent = async (id: string) => {
+    setUnopened("");
+    try { setAgents(await api<Agent[]>("/agents")); setOpen(id); }
+    catch { setUnopened("Parley did not answer, so the agent was not opened. Try again."); }
+  };
 
   if (adding) return <AddAgent onCancel={() => setAdding(false)} onCreated={(a) => { setAdding(false); setCreated(a); setOpen(a.agent.id); load(); }} />;
   const added = created && created.agent.id === open ? created : null;
@@ -170,6 +178,7 @@ export function Agents({ me }: { me: Me }) {
         {me.is_owner && <Button variant="outline" small onClick={() => setAdding(true)}><Icon name="plus" />Add</Button>}
       </div>
       <div className="flex flex-col gap-3 px-4 pb-4">
+        {unopened && <Alert>{unopened}</Alert>}
         {agents && agents.length === 0 && (
           <div className="pl-card flex flex-col items-center gap-2 px-5 py-8 text-center">
             <h2 className="pl-h">No agents yet</h2>

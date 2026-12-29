@@ -39,7 +39,15 @@ function mock(handlers: Record<string, unknown> = {}) {
     const method = init.method ?? "GET";
     calls.push({ url, method, body: init.body ? JSON.parse(String(init.body)) : undefined });
     const key = `${method} ${url.split("?")[0]}`;
-    const body = key in handlers ? handlers[key] : method === "GET" && url === "/api/ui/agents" ? [bosun] : {};
+    let body = key in handlers ? handlers[key] : method === "GET" && url === "/api/ui/agents" ? [bosun] : {};
+    // as the server does: a saved address is in the answer and in every later list
+    const saving = method === "PUT" && url.match(/^\/api\/ui\/agents\/([a-z]+)\/webhook/);
+    if (saving && !(key in handlers)) {
+      const list = (handlers["GET /api/ui/agents"] ?? [bosun]) as Agent[];
+      const agent = { ...(list.find((a) => a.name === saving[1]) ?? created(saving[1])), webhook_url: JSON.parse(String(init.body)).webhook_url || null };
+      handlers["GET /api/ui/agents"] = [...list.filter((a) => a.name !== agent.name), agent];
+      body = agent;
+    }
     return body instanceof Response ? body.clone() : new Response(JSON.stringify(body), { status: 201 });
   }));
   return calls;
@@ -133,7 +141,7 @@ describe("Agents", () => {
   it("saves the address exactly as typed and says why the test failed", async () => {
     const calls = mock({
       "POST /api/ui/agents": created("purser"),
-      "POST /api/ui/agents/purser/test": { ok: false, status: null, error: "Could not connect: refused", hint: "Nothing answers at that address." },
+      "POST /api/ui/agents/purser/test": { ok: false, status: null, error: "Could not connect: refused", hint: "Nothing answers at that address.", url: "http://10.0.0.7:8644/hook", after: 0 },
     });
     const user = userEvent.setup();
     render(<Agents me={owner} />);
@@ -152,7 +160,7 @@ describe("Agents", () => {
   it("guides a new Hermes agent, keeps secrets hidden, and saves only on a press", async () => {
     const calls = mock({
       "POST /api/ui/agents": created("luke"),
-      "POST /api/ui/agents/luke/test": { ok: true, status: 200, error: null, hint: null },
+      "POST /api/ui/agents/luke/test": { ok: true, status: 200, error: null, hint: null, url: "https://hermes.lan:8644/p/luke/webhooks/parley", after: 0 },
     });
     const user = userEvent.setup();
     render(<Agents me={owner} />);
@@ -171,7 +179,7 @@ describe("Agents", () => {
     await user.click(button("Send a test notice"));
     expect(await screen.findByText(/It does not show that the agent has read or answered anything/)).toBeInTheDocument();
     expect(calls.find((c) => c.method === "PUT")?.body).toEqual({ webhook_url: address });
-    expect(calls.filter((c) => c.url.endsWith("/token") || c.url.endsWith("/approval"))).toHaveLength(0);
+    expect(calls.filter((c) => c.url.includes("/token") || c.url.includes("/approval"))).toHaveLength(0);
   });
 
   // Request: only the owner changes things; a guide can still be read.
@@ -496,7 +504,7 @@ describe("Agents", () => {
   it("lets whichever is newer decide: the test just sent or a message notice", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const failed = (id: number) => ({ ...connected, last_delivery: { id, ok: false, error: "HTTP 500", seconds_ago: 5 } });
-    const answers: Record<string, unknown> = { "GET /api/ui/agents": [failed(7)], "POST /api/ui/agents/bosun/test": { ok: true, status: 200, error: null, hint: null, after: 7 } };
+    const answers: Record<string, unknown> = { "GET /api/ui/agents": [failed(7)], "POST /api/ui/agents/bosun/test": { ok: true, status: 200, error: null, hint: null, url: bosun.webhook_url, after: 7 } };
     mock(answers);
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     render(<Agents me={owner} />);
@@ -549,5 +557,88 @@ describe("Agents", () => {
     mock({ "GET /api/ui/agents": [connected] });
     render(<Agents me={owner} />);
     expect(await screen.findByText("Notifies right away")).toBeInTheDocument();
+  });
+
+  // Accepted plan: templates only until first contact, so a screen is never chosen from an old list.
+  it("does not open an agent when Parley cannot be asked how it is now", async () => {
+    const answers: Record<string, unknown> = {};
+    mock(answers);
+    const user = userEvent.setup();
+    render(<Agents me={owner} />);
+    await screen.findByText("bosun");
+    answers["GET /api/ui/agents"] = new Response("{}", { status: 502 });
+    await user.click(screen.getByText("bosun"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Try again.");
+    expect(screen.queryByRole("tab")).not.toBeInTheDocument();
+  });
+
+  // Accepted plan: the steps stay only while setup is open; a first call seen there counts after leaving it.
+  it("remembers a first call seen during setup when the list cannot be read on leaving", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const answers: Record<string, unknown> = {};
+    mock(answers);
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    render(<Agents me={owner} />);
+    await user.click(await screen.findByText("bosun"));
+    const answer = fetch;
+    let reads = 0;
+    // the screen's own read sees the call; every read of the list after it fails
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) =>
+      url === "/api/ui/agents" ? new Response(JSON.stringify([connected]), { status: reads++ ? 502 : 200 }) : answer(url, init)));
+    await act(() => vi.advanceTimersByTimeAsync(4100));
+    expect(screen.getByRole("tab", { name: "Finish setting up" })).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "Approvals" }));
+    await user.click(screen.getByRole("tab", { name: "Connection" }));
+    expect(picks()).not.toBeInTheDocument();
+  });
+
+  // Accepted plan: a new key waits until the agent uses it; an answer asked for earlier says nothing about it.
+  it("keeps the new key on screen when a reading from before it arrives late", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    mock({ "GET /api/ui/agents": [connected] });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    render(<Agents me={owner} />);
+    await user.click(await screen.findByText("bosun"));
+    const renewed = { ...connected, last_seen_seconds: null };
+    let late: (r: Response) => void = () => {};
+    let held = false;
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (url.includes("/token")) return new Response(JSON.stringify({ ...renewed, token: "pty_NEW", webhook_secret: "whsec_S" }), { status: 201 });
+      if (held) return new Response(JSON.stringify([renewed]), { status: 200 });
+      held = true;
+      return new Promise<Response>((resolve) => { late = resolve; });
+    }));
+    await act(() => vi.advanceTimersByTimeAsync(4100));
+    await user.click(button("New key"));
+    await user.click(button("Make new key"));
+    await act(async () => { late(new Response(JSON.stringify([connected]), { status: 200 })); });
+    expect(screen.getByRole("region", { name: "New key" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "New key in use" })).not.toBeInTheDocument();
+  });
+
+  // Accepted plan: Connection shows what Parley holds, also after another tab changed it.
+  it("follows an address saved elsewhere, drops the old test and keeps an edited draft", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const answers: Record<string, unknown> = { "GET /api/ui/agents": [connected], "POST /api/ui/agents/bosun/test": { ok: true, status: 200, error: null, hint: null, url: bosun.webhook_url, after: 0 } };
+    mock(answers);
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    render(<Agents me={owner} />);
+    await user.click(await screen.findByText("bosun"));
+    await user.click(box("New messages").getByRole("button", { name: "Change" }));
+    await user.click(button("Send a test notice"));
+    expect(await screen.findByText("The test notice arrived.")).toBeInTheDocument();
+    const field = () => screen.getByLabelText("Address where Parley can reach bosun");
+    const elsewhere = async (webhook_url: string | null) => {
+      answers["GET /api/ui/agents"] = [{ ...connected, webhook_url }];
+      await act(() => vi.advanceTimersByTimeAsync(4100));
+    };
+    await elsewhere("http://other.lan/hook");
+    expect(field()).toHaveValue("http://other.lan/hook");
+    expect(screen.queryByText("The test notice arrived.")).not.toBeInTheDocument();
+    await user.type(field(), "-draft");
+    await elsewhere(null);
+    expect(screen.getByText("bosun looks only when you ask.")).toBeInTheDocument();
+    expect(field()).toBeInTheDocument();
+    expect(field()).toHaveValue("http://other.lan/hook-draft");
   });
 });
