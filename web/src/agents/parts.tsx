@@ -1,6 +1,6 @@
 // Pieces shared by the setting-up and Connection screens.
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { agentPath, api, ApiError, type Agent } from "../api";
+import { useEffect, useState, type ReactNode } from "react";
+import { agentPath, api, ApiError, readAgents, type Agent } from "../api";
 import { Icon } from "../icons";
 import { Alert, Button, CopyFailed, useCopy } from "../ui";
 import type { Block } from "./templates";
@@ -28,18 +28,11 @@ export function chipFor(a: Agent, failing = !!a.webhook_url && a.last_delivery?.
 
 /** The agent as Parley has it now, asked again every few seconds. */
 export function useLive(agent: Agent) {
-  const [live, set] = useState(agent);
-  // an answer asked for before a change made here shows the agent as it was: its old key as heard from
-  const changes = useRef(0);
-  const setLive = useCallback((a: Agent) => { changes.current++; set(a); }, []);
-  useEffect(() => { setLive(agent); }, [agent, setLive]);
+  const [live, setLive] = useState(agent);
+  useEffect(() => { setLive(agent); }, [agent]);
   useEffect(() => {
     const t = setInterval(async () => {
-      const asked = changes.current;
-      try {
-        const now = (await api<Agent[]>("/agents")).find((a) => a.id === agent.id);
-        if (now && asked === changes.current) set(now);
-      } catch { /* keep */ }
+      try { const now = (await readAgents())?.find((a) => a.id === agent.id); if (now) setLive(now); } catch { /* keep */ }
     }, 4000);
     return () => clearInterval(t);
   }, [agent.id]);

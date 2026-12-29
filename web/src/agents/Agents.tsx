@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { agentPath, api, ApiError, type Agent, type AgentMode, type Me } from "../api";
+import { agentPath, api, ApiError, readAgents, type Agent, type AgentMode, type Me } from "../api";
 import { Icon } from "../icons";
 import { hueFor } from "../parts";
 import { Alert, Button, Field } from "../ui";
@@ -102,7 +102,8 @@ function Approvals({ agent, reload }: { agent: Agent; reload: () => void }) {
 
 /** Which of the two screens an agent has is settled when it opens: a first call during setup must not
  *  take the steps away. `added` is the agent just created, whose key and picked app are still known. */
-function Detail({ agent, added, owner, reload, onBack }: { agent: Agent; added: CreatedAgent | null; owner: boolean; reload: () => void; onBack: () => void }) {
+function Detail({ agent, added, owner, reload, refresh, onBack }:
+  { agent: Agent; added: CreatedAgent | null; owner: boolean; reload: () => void; refresh: () => Promise<Agent[]>; onBack: () => void }) {
   const [tab, setTab] = useState<"conn" | "appr">("conn");
   const [creds, setCreds] = useState<Creds | null>(added ? { token: added.agent.token, webhook_secret: added.agent.webhook_secret } : null);
   const [settingUp, setSettingUp] = useState(!agent.set_up);
@@ -110,6 +111,19 @@ function Detail({ agent, added, owner, reload, onBack }: { agent: Agent; added: 
   // the setting-up screen hears of the first call before the list does
   const heard = useRef(false);
   const first = settingUp ? "Finish setting up" : "Connection";
+  const [stuck, setStuck] = useState("");
+  async function show(id: "conn" | "appr") {
+    setStuck("");
+    if (id === tab) return;
+    if (id === "appr") {
+      if (agent.set_up || heard.current) setSettingUp(false);
+    } else if (settingUp) {
+      // entering setup again: the first call may have come while Approvals was open
+      try { if ((await refresh()).find((a) => a.id === agent.id)?.set_up) setSettingUp(false); }
+      catch { setStuck("Parley did not answer. Try again."); return; }
+    }
+    setTab(id);
+  }
   const header: Header = (title: string, chip: Chip) => (
     <>
       <div className="pl-appbar">
@@ -127,7 +141,7 @@ function Detail({ agent, added, owner, reload, onBack }: { agent: Agent; added: 
     <div className="pl-tabs mx-4" role="tablist">
       {([["conn", first], ["appr", "Approvals"]] as const).map(([id, label]) => (
         <button key={id} role="tab" aria-selected={tab === id} type="button"
-          onClick={() => { setTab(id); if (id === "appr" && (agent.set_up || heard.current)) setSettingUp(false); }}
+          onClick={() => show(id)}
           className={`border-0 bg-transparent px-0 py-2 text-label font-semibold ${tab === id ? "-mb-px text-foreground" : "text-muted-foreground"}`}
           style={{ borderBottom: tab === id ? "2px solid var(--primary)" : "2px solid transparent" }}>{label}</button>
       ))}
@@ -136,6 +150,7 @@ function Detail({ agent, added, owner, reload, onBack }: { agent: Agent; added: 
   return (
     <div className="flex flex-col gap-3 pb-6">
       {tab === "appr" ? <>{header(agent.name, chipFor(agent))}
+        {stuck && <div className="px-4"><Alert>{stuck}</Alert></div>}
         <Approvals key={agent.name} agent={agent} reload={reload} /></>
         : settingUp ? <SettingUp agent={agent} creds={creds} owner={owner} initial={added?.template ?? null} creating={fresh} header={header}
           onHeard={() => { heard.current = true; reload(); }}
@@ -154,13 +169,20 @@ export function Agents({ me }: { me: Me }) {
   const [adding, setAdding] = useState(false);
   const [created, setCreated] = useState<CreatedAgent | null>(null);
 
-  const load = useCallback(async () => { try { setAgents(await api<Agent[]>("/agents")); } catch { /* keep */ } }, []);
+  // asks again until no change made here overtook the answer
+  const refresh = useCallback(async () => {
+    let list: Agent[] | null = null;
+    while (!list) list = await readAgents();
+    setAgents(list);
+    return list;
+  }, []);
+  const load = useCallback(async () => { try { await refresh(); } catch { /* keep */ } }, [refresh]);
   useEffect(() => { load(); }, [load]);
   const [unopened, setUnopened] = useState("");
   // which screen an agent gets is settled as it opens, so never from a list that may be old
   const openAgent = async (id: string) => {
     setUnopened("");
-    try { setAgents(await api<Agent[]>("/agents")); setOpen(id); }
+    try { await refresh(); setOpen(id); }
     catch { setUnopened("Parley did not answer, so the agent was not opened. Try again."); }
   };
 
@@ -169,7 +191,7 @@ export function Agents({ me }: { me: Me }) {
   // the new agent shows at once, before the list has it
   const agent = agents?.find((a) => a.id === open) ?? added?.agent;
   const close = () => { setOpen(null); setCreated(null); load(); };
-  if (agent) return <Detail key={agent.id} agent={agent} added={added} owner={me.is_owner} reload={load} onBack={close} />;
+  if (agent) return <Detail key={agent.id} agent={agent} added={added} owner={me.is_owner} reload={load} refresh={refresh} onBack={close} />;
 
   return (
     <div className="flex flex-col">

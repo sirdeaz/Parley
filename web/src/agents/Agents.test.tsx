@@ -641,4 +641,43 @@ describe("Agents", () => {
     expect(field()).toBeInTheDocument();
     expect(field()).toHaveValue("http://other.lan/hook-draft");
   });
+
+  // Accepted plan: templates only until first contact, also when it came while Approvals was open.
+  it("opens Connection when the first call came while Approvals was open", async () => {
+    const answers: Record<string, unknown> = {};
+    mock(answers);
+    const user = userEvent.setup();
+    render(<Agents me={owner} />);
+    await user.click(await screen.findByText("bosun"));
+    await user.click(screen.getByRole("tab", { name: "Approvals" }));
+    answers["GET /api/ui/agents"] = [connected];
+    await user.click(screen.getByRole("tab", { name: "Finish setting up" }));
+    expect(await screen.findByRole("tab", { name: "Connection" })).toBeInTheDocument();
+    expect(picks()).not.toBeInTheDocument();
+  });
+
+  // Accepted plan: a new key waits until the agent uses it, whichever reading arrives late.
+  it("keeps the new key on screen when the list asked for before it arrives late", async () => {
+    mock({ "GET /api/ui/agents": [connected] });
+    const user = userEvent.setup();
+    render(<Agents me={owner} />);
+    await user.click(await screen.findByText("bosun"));
+    const renewed = { ...connected, last_seen_seconds: null };
+    let late: (r: Response) => void = () => {};
+    let held = false;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes("/token")) return new Response(JSON.stringify({ ...renewed, token: "pty_NEW", webhook_secret: "whsec_S" }), { status: 201 });
+      if (init?.method === "PUT") return new Response(JSON.stringify(connected), { status: 201 });
+      if (held) return new Response(JSON.stringify([renewed]), { status: 200 });
+      held = true;
+      return new Promise<Response>((resolve) => { late = resolve; });
+    }));
+    await user.click(box("New messages").getByRole("button", { name: "Change" }));
+    await user.click(button("Save"));
+    await user.click(button("New key"));
+    await user.click(button("Make new key"));
+    await act(async () => { late(new Response(JSON.stringify([connected]), { status: 200 })); });
+    expect(screen.getByRole("region", { name: "New key" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "New key in use" })).not.toBeInTheDocument();
+  });
 });

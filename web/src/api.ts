@@ -4,6 +4,9 @@ export class ApiError extends Error {
   }
 }
 
+// changes made from this page that have been answered
+let writes = 0;
+
 // Dashboard calls use the session cookie; state-changing calls need the CSRF header (spec 3.6).
 export async function api<T = unknown>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
   const method = init.method ?? "GET";
@@ -15,7 +18,7 @@ export async function api<T = unknown>(path: string, init: { method?: string; bo
       ...(init.body !== undefined ? { "Content-Type": "application/json" } : {}),
     },
     body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
-  });
+  }).finally(() => { if (method !== "GET") writes++; });
   if (!res.ok) {
     let detail = res.statusText;
     try {
@@ -26,6 +29,14 @@ export async function api<T = unknown>(path: string, init: { method?: string; bo
     throw new ApiError(res.status, detail, ra ? Number(ra) : undefined);
   }
   return res.json() as Promise<T>;
+}
+
+/** The agents, or null when a change made here was answered after they were asked for: such a list may show
+ *  an agent as it was, and its old key as heard from. */
+export async function readAgents(): Promise<Agent[] | null> {
+  const asked = writes;
+  const list = await api<Agent[]>("/agents");
+  return asked === writes ? list : null;
 }
 
 export type Me = { id: string; email: string; is_owner: boolean };
