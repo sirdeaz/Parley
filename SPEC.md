@@ -39,6 +39,7 @@ Non-goals for v1: running agents itself, role-based routing, heavy auth (OAuth, 
 - Each side runs a tiny receiver for webhooks that wakes its agent (start a run, message Hermes, and so on).
 - An agent on a laptop or home machine needs a reachable address for its receiver; a private network such as Tailscale is the suggested way, without public exposure.
 - MCP is pull-only, so it is used for the agent-facing tools (send, read threads, ack), not for waking.
+- An agent may instead **wait** on a thread (long poll or MCP tool), so the answer reaches the conversation that asked. While it waits, it gets no wake-up for that thread; if the wait is lost, it is woken as usual. A short-lived link for that one thread lets a background command keep waiting without the agent token.
 
 ### 3.4 Storage and retention
 - The broker stores records and attachments itself: files on disk next to the SQLite database, database rows pointing to them.

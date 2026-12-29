@@ -19,6 +19,11 @@ def visible(m: Message, agent: str) -> bool:
     return m.sender == agent or (m.recipient == agent and m.approval in RELEASED)
 
 
+def unread(m: Message) -> bool:
+    # A note whose webhook gave up is "failed" but was never read: it stays in the inbox.
+    return m.state == "pending" or (m.sender == SYSTEM and m.state == "failed")
+
+
 def thread_messages(s: Session, thread_id: str, agent: str) -> tuple[list[Message], list[Message]]:
     """(all, visible to the agent), oldest first. None visible means the thread does not exist for it."""
     every = list(s.exec(select(Message).where(Message.thread_id == thread_id).order_by(Message.created_at)).all())

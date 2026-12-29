@@ -1,0 +1,295 @@
+"""Request: a reply reaches the chat that asked, so an agent waiting on a thread is not woken for it;
+if the wait is lost it is woken as before. A real uvicorn server, so hanging up is real."""
+import json
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
+
+import httpx
+import pytest
+import uvicorn
+from sqlmodel import Session, select
+
+from parley import db, waits
+from parley.agents import create_agent, replace_token
+from parley.approval import reject
+from parley.delivery import deliver
+from parley.models import Agent, HeldWake, Message
+
+
+def until(check, seconds=10):
+    deadline = time.monotonic() + seconds
+    while not (value := check()):
+        assert time.monotonic() < deadline, "did not happen in time"
+        time.sleep(0.02)
+    return value
+
+
+@pytest.fixture()
+def parley(tmp_path, monkeypatch):
+    monkeypatch.setenv("PARLEY_DB", f"sqlite:///{tmp_path}/t.db")
+    monkeypatch.setenv("PARLEY_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("PARLEY_INSECURE_HTTP", "1")
+    monkeypatch.setenv("PARLEY_WEBHOOK_BACKOFF", "0")
+    monkeypatch.delenv("PARLEY_BASE_URL", raising=False)
+    db.reset_engine()
+    from parley.main import app
+
+    woken = []  # message ids the asking agent's webhook received
+
+    class Hook(BaseHTTPRequestHandler):
+        def do_POST(self):
+            woken.append(json.loads(self.rfile.read(int(self.headers["content-length"])))["id"])
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    hook = ThreadingHTTPServer(("127.0.0.1", 0), Hook)
+    threading.Thread(target=hook.serve_forever, daemon=True).start()
+    tokens = {}
+    with Session(db.get_engine()) as s:
+        for name, url in (("asker", f"http://127.0.0.1:{hook.server_port}/"), ("helper", None)):
+            agent, tokens[name] = create_agent(s, name, webhook_url=url)
+            agent.approval_mode = "auto"
+            s.add(agent)
+        s.commit()
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning",
+                                           timeout_graceful_shutdown=1))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    until(lambda: server.started)
+    url = f"http://127.0.0.1:{server.servers[0].sockets[0].getsockname()[1]}"
+
+    def client(name, **kw):
+        return httpx.Client(base_url=url, headers={"Authorization": f"Bearer {tokens[name]}"}, timeout=20, **kw)
+
+    with client("asker") as asker, client("helper") as helper:
+        yield SimpleNamespace(url=url, asker=asker, helper=helper, client=client, tokens=tokens, woken=woken)
+    server.should_exit = True
+    thread.join(10)
+    hook.shutdown()
+
+
+def ask(p, **kw):
+    r = p.asker.post("/api/agent/messages", json={"to": "helper", "intent": "investigate", **kw})
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def answer(p, request, **kw):
+    r = p.helper.post("/api/agent/messages", json={"to": "asker", "intent": "result", "parent_id": request["id"], **kw})
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def held(message_id):
+    with Session(db.get_engine()) as s:
+        return s.get(HeldWake, message_id)
+
+
+def waiting(request):
+    return until(lambda: waits.waiting("asker", request["thread_id"]))
+
+
+def start_wait(p, pool, request, **params):
+    future = pool.submit(p.asker.get, f"/api/agent/threads/{request['thread_id']}/wait", params=params)
+    waiting(request)
+    return future
+
+
+def test_a_reply_to_a_waiting_agent_is_returned_and_wakes_nothing(parley):
+    p = parley
+    request = ask(p)
+    with ThreadPoolExecutor() as pool:
+        future = start_wait(p, pool, request)
+        reply = answer(p, request)
+        out = future.result().json()
+    assert [m["id"] for m in out["messages"]] == [reply["id"]]
+    until(lambda: held(reply["id"]))
+    assert p.asker.post(f"/api/agent/messages/{reply['id']}/ack").status_code == 200
+    until(lambda: not held(reply["id"]))
+    assert p.woken == []
+
+
+def test_a_returned_reply_left_unacknowledged_wakes_the_agent(parley, monkeypatch):
+    monkeypatch.setenv("PARLEY_WAIT_ACK_GRACE", "0.5")
+    p = parley
+    request = ask(p)
+    with ThreadPoolExecutor() as pool:
+        future = start_wait(p, pool, request)
+        reply = answer(p, request)
+        assert future.result().json()["messages"]
+    until(lambda: p.woken == [reply["id"]])
+
+
+@pytest.mark.parametrize("acted", ["replied", "closed the thread"])
+def test_an_agent_that_acted_on_a_returned_reply_is_not_woken(parley, acted):
+    p = parley
+    request = ask(p)
+    with ThreadPoolExecutor() as pool:
+        future = start_wait(p, pool, request)
+        reply = answer(p, request)
+        future.result()
+    if acted == "replied":
+        p.asker.post("/api/agent/messages", json={"to": "helper", "intent": "thanks", "parent_id": reply["id"]})
+    else:
+        p.asker.post(f"/api/agent/threads/{request['thread_id']}/status", json={"status": "done"})
+    until(lambda: not held(reply["id"]))  # dropped long before the acknowledgement is overdue
+    assert p.woken == []
+
+
+def test_a_wait_the_client_drops_wakes_as_usual(parley):
+    p = parley
+    request = ask(p)
+    with p.client("asker") as dropped:
+        with pytest.raises(httpx.ReadTimeout):
+            dropped.get(f"/api/agent/threads/{request['thread_id']}/wait", timeout=0.5)
+    until(lambda: not waits.waiting("asker", request["thread_id"]))
+    reply = answer(p, request)
+    until(lambda: p.woken == [reply["id"]])
+
+
+def mcp(client, thread_id, seconds, **kw):
+    return client.post("/mcp", headers={"Accept": "application/json, text/event-stream"}, json={
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": "wait_for_reply", "arguments": {"thread_id": thread_id, "timeout_seconds": seconds}}}, **kw)
+
+
+def tool_result(response):
+    result = response.json()["result"]
+    assert not result.get("isError"), result
+    return json.loads(result["content"][0]["text"])
+
+
+def test_a_dropped_mcp_tool_call_wakes_as_usual(parley):
+    p = parley
+    request = ask(p)
+    with p.client("asker") as dropped:
+        with pytest.raises(httpx.ReadTimeout):
+            mcp(dropped, request["thread_id"], 280, timeout=0.5)
+    until(lambda: not waits.waiting("asker", request["thread_id"]))
+    reply = answer(p, request)
+    until(lambda: p.woken == [reply["id"]])
+
+
+def test_rejection_and_failed_delivery_notes_come_back_through_the_wait(parley):
+    p = parley
+    with Session(db.get_engine()) as s:
+        helper = s.exec(select(Agent).where(Agent.name == "helper")).one()
+        helper.approval_mode = "strict"
+        s.commit()
+    request = ask(p)
+    with ThreadPoolExecutor() as pool:
+        future = start_wait(p, pool, request)
+        with Session(db.get_engine()) as s:
+            note = reject(s, s.get(Message, request["id"]), "owner@example.test", "not now")
+            s.commit()
+            note_id = note.id
+        deliver(note_id)
+        assert [m["intent"] for m in future.result().json()["messages"]] == ["approval.rejected"]
+
+    with Session(db.get_engine()) as s:
+        helper = s.exec(select(Agent).where(Agent.name == "helper")).one()
+        helper.approval_mode, helper.webhook_url = "auto", "http://127.0.0.1:9/"  # nothing listens there
+        s.commit()
+    request = ask(p)
+    out = p.asker.get(f"/api/agent/threads/{request['thread_id']}/wait").json()
+    assert [m["intent"] for m in out["messages"]] == ["delivery.failed"]
+    assert p.woken == []
+
+
+def test_an_empty_tool_call_offers_a_link_that_carries_the_reply_without_the_token(parley):
+    p = parley
+    request = ask(p)
+    out = tool_result(mcp(p.asker, request["thread_id"], 0))
+    assert out["messages"] == []
+    assert out["wait_url"].startswith(p.url + "/api/wait/")
+    assert out["background_command"] == f"curl -sS --max-time 3660 {out['wait_url']}"
+    assert p.tokens["asker"] not in json.dumps(out)
+    with ThreadPoolExecutor() as pool:
+        future = pool.submit(httpx.get, out["wait_url"], timeout=20)
+        waiting(request)
+        reply = answer(p, request)
+        response = future.result()
+    assert [m["id"] for m in response.json()["messages"]] == [reply["id"]]
+    until(lambda: held(reply["id"]))
+    assert p.woken == []
+
+
+def test_a_link_nobody_picks_up_ends_in_a_wake_up(parley, monkeypatch):
+    monkeypatch.setenv("PARLEY_WAIT_LINK_GRACE", "1")
+    p = parley
+    request = ask(p)
+    tool_result(mcp(p.asker, request["thread_id"], 0))
+    reply = answer(p, request)
+    until(lambda: held(reply["id"]))  # held while the link may still be opened
+    assert p.woken == []
+    until(lambda: p.woken == [reply["id"]])
+
+
+def test_a_link_reads_one_thread_only_and_dies_with_the_token_or_its_time(parley, monkeypatch):
+    p = parley
+    request, other = ask(p), ask(p)
+    answer(p, other)
+    url = p.asker.get(f"/api/agent/threads/{request['thread_id']}/wait", params={"timeout": 0}).json()["wait_url"]
+    agent_id, _, expires, signature = url.rsplit("/", 1)[1].split(".")
+    moved = f"{p.url}/api/wait/{agent_id}.{other['thread_id']}.{expires}.{signature}"
+    assert httpx.get(moved).status_code == 404
+    assert httpx.get(url + "0").status_code == 404
+    reply = answer(p, request)
+    assert [m["id"] for m in httpx.get(url).json()["messages"]] == [reply["id"]]
+
+    real = time.time
+    monkeypatch.setattr(waits.time, "time", lambda: real() + waits.LINK_SECONDS + 1)
+    assert httpx.get(url).status_code == 404
+    monkeypatch.setattr(waits.time, "time", real)
+
+    with Session(db.get_engine()) as s:
+        replace_token(s, s.exec(select(Agent).where(Agent.name == "asker")).one())
+        s.commit()
+    assert httpx.get(url).status_code == 404
+
+
+def test_waiting_on_a_thread_that_is_not_yours_is_refused(parley):
+    p = parley
+    assert p.asker.get("/api/agent/threads/thr_missing/wait").status_code == 404
+
+
+def test_a_wake_up_held_when_parley_restarts_is_still_sent(parley):
+    p = parley
+    request = ask(p)
+    with Session(db.get_engine()) as s:
+        m = Message(thread_id=request["thread_id"], parent_id=request["id"], sender="helper", recipient="asker",
+                    intent="result")
+        s.add(m)
+        s.commit()
+        message_id = m.id
+    # What a restart leaves behind: the row, and nobody waiting.
+    with waits.registered("asker", request["thread_id"]):
+        deliver(message_id)
+        assert held(message_id) and p.woken == []
+    until(lambda: p.woken == [message_id])
+
+
+def test_many_open_waits_leave_parley_answering(parley):
+    """Each wait must let go of its database connection, or the pool (15) runs out."""
+    p = parley
+    request = ask(p)
+    with ThreadPoolExecutor(30) as pool, p.client("asker", limits=httpx.Limits(max_connections=40)) as many:
+        futures = [pool.submit(many.get, f"/api/agent/threads/{request['thread_id']}/wait", params={"timeout": 6})
+                   for _ in range(30)]
+        until(lambda: waits._waiting["asker", request["thread_id"]] == 30)
+        assert p.helper.get("/api/agent/inbox", timeout=3).status_code == 200
+        reply = answer(p, request)
+        assert all(f.result().json()["messages"][0]["id"] == reply["id"] for f in futures)
+
+
+def test_sending_a_request_says_to_wait_and_answering_one_does_not(parley):
+    p = parley
+    request = ask(p)
+    assert "wait_for_reply" in request["next"]
+    assert "next" not in answer(p, request)

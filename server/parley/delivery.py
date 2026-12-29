@@ -8,7 +8,7 @@ import time
 import httpx
 from sqlmodel import Session
 
-from . import dots, settings
+from . import dots, settings, waits
 from .db import get_engine
 from .models import Agent, Event, Message, Thread, now
 from sqlmodel import select
@@ -66,7 +66,7 @@ def deliver(message_id: str, client: httpx.Client | None = None) -> None:
         with Session(get_engine()) as s:
             m = s.get(Message, message_id)
             agent = s.exec(select(Agent).where(Agent.name == m.recipient)).first()
-            if m.state != "pending":
+            if m.state != "pending" or waits.hold(s, m):
                 return
             if agent and not agent.revoked:
                 dots.notify(agent.id, m, retries(s), backoff)
@@ -75,6 +75,8 @@ def deliver(message_id: str, client: httpx.Client | None = None) -> None:
             body = json.dumps(_payload(m)).encode()
             n_retries = retries(s)
             for attempt in range(1, n_retries + 2):
+                if attempt > 1 and waits.hold(s, m):  # a wait that began between retries takes over
+                    return
                 ts = str(int(time.time()))
                 try:
                     r = client.post(agent.webhook_url, content=body, headers=signed_headers(agent.webhook_secret, body, ts))

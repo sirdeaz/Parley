@@ -4,6 +4,7 @@ An agent only needs the broker URL and its own token: no package to install next
 decides which agent is calling. File transfer stays in the stdio wrapper (`parley-mcp`) because it
 works on paths on the agent's machine.
 """
+import asyncio
 import contextlib
 import contextvars
 import json
@@ -23,6 +24,8 @@ from .mcp_server import build
 from .models import Agent
 
 CALLER: contextvars.ContextVar[str] = contextvars.ContextVar("parley_mcp_caller")
+# The HTTP request a tool call arrived on: (its headers, its scheme, set when the client hangs up).
+REQUEST: contextvars.ContextVar[tuple] = contextvars.ContextVar("parley_mcp_request")
 
 
 class Direct:
@@ -60,6 +63,27 @@ class Direct:
 
     def thread(self, thread_id):
         return self._call(api.read_thread, thread_id)
+
+    async def wait(self, thread_id, timeout_seconds):
+        headers, scheme, gone = REQUEST.get()
+
+        def check():
+            with Session(get_engine()) as s:
+                agent = s.exec(select(Agent).where(Agent.name == CALLER.get(), Agent.revoked == False)).first()  # noqa: E712
+                if not agent:
+                    raise ToolError("Parley says 401: Invalid agent token")
+                try:
+                    api.check_thread(agent, thread_id, s)
+                except HTTPException as e:
+                    raise ToolError(f"Parley says {e.status_code}: {e.detail}")
+                return agent.id, agent.name, agent.token_hash
+
+        async def hung_up():
+            return gone.is_set()
+
+        who = await run_in_threadpool(check)
+        out = await api.wait_for(who, thread_id, timeout_seconds, hung_up)
+        return api.with_link(out, headers, scheme)
 
     def set_status(self, thread_id, status):
         return self._call(api.set_status, thread_id, api.StatusIn(status=status))
@@ -122,39 +146,58 @@ class Gate:
             response = JSONResponse({"jsonrpc": "2.0", "id": packet["id"], **result})
             return await response(scope, receive, send)
 
+        gone = asyncio.Event()
+        REQUEST.set((request.headers, scope.get("scheme", "http"), gone))
+
         async def replay():
             nonlocal body
             if body is None:
-                return await receive()
+                await gone.wait()  # the body is read: all that can still arrive is the disconnect
+                return {"type": "http.disconnect"}
             chunk, body = body, None
             return {"type": "http.request", "body": chunk}
 
+        async def watch():
+            while (await receive())["type"] != "http.disconnect":
+                pass
+            gone.set()
+
         if method not in ("initialize", "server/discover"):
-            return await self.inner(scope, replay, send)
+            outgoing = send
+        else:
+            outgoing = advertising(send)
+        watcher = asyncio.create_task(watch())
+        try:
+            await self.inner(scope, replay, outgoing)
+        finally:
+            watcher.cancel()
 
-        # Preserve the SDK's negotiated version, response headers and errors.
-        chunks = []
-        start = {}
 
-        async def advertise(message):
-            if message["type"] == "http.response.start":
-                start.update(message)
-                return
-            chunks.append(message.get("body", b""))
-            if message.get("more_body"):
-                return
-            data = b"".join(chunks)
-            if start["status"] == 200:
-                reply = json.loads(data)
-                if "capabilities" in reply.get("result", {}):
-                    reply["result"]["capabilities"]["events"] = {}
-                    data = json.dumps(reply).encode()
-                    start["headers"] = [(k, v) for k, v in start["headers"] if k != b"content-length"]
-                    start["headers"].append((b"content-length", str(len(data)).encode()))
-            await send(start)
-            await send({"type": "http.response.body", "body": data})
+def advertising(send):
+    """Adds the MCP Events capability to an initialize or discover answer."""
+    # Preserve the SDK's negotiated version, response headers and errors.
+    chunks = []
+    start = {}
 
-        await self.inner(scope, replay, advertise)
+    async def advertise(message):
+        if message["type"] == "http.response.start":
+            start.update(message)
+            return
+        chunks.append(message.get("body", b""))
+        if message.get("more_body"):
+            return
+        data = b"".join(chunks)
+        if start["status"] == 200:
+            reply = json.loads(data)
+            if "capabilities" in reply.get("result", {}):
+                reply["result"]["capabilities"]["events"] = {}
+                data = json.dumps(reply).encode()
+                start["headers"] = [(k, v) for k, v in start["headers"] if k != b"content-length"]
+                start["headers"].append((b"content-length", str(len(data)).encode()))
+        await send(start)
+        await send({"type": "http.response.body", "body": data})
+
+    return advertise
 
 
 gate = Gate()

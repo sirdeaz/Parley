@@ -1,28 +1,44 @@
+import asyncio
 import json
+import os
+import shlex
 from typing import Any, Optional
+from urllib.parse import urlsplit
 
-from fastapi import APIRouter, BackgroundTasks, Request, Depends, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, BackgroundTasks, Header, Request, Depends, HTTPException
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy import and_, or_
 from sqlmodel import Session, select
+from starlette.concurrency import run_in_threadpool
 
 from .agents import current_agent
-from . import approval
-from .db import get_session
+from . import approval, waits
+from .db import get_engine, get_session
 from .delivery import deliver
 from . import storage
 from .visibility import (RELEASED, SYSTEM, public_error, public_payload, thread_messages, thread_state,
-                         visible)
+                         unread, visible)
 from .models import Agent, Attachment, Event, Message, Thread, now
 
 router = APIRouter(prefix="/api/agent", tags=["agent"])
+public = APIRouter(tags=["wait links"])  # no token: the link itself is the permission
 
 HELD_NEXT = ("Held until a person approves it; do not send it again. A rejection or a failed delivery puts a note "
              "in your inbox and calls your webhook if you have one. Approval does not notify you: "
              "list_threads shows it.")
 CLOSE_NEXT = "If this settles your request, mark the thread done with set_thread_status."
 WAITING_ON = ("you", "them", "approval")
+WAIT_NEXT = ("If the answer belongs in this chat, wait for it now, before ending your turn: wait_for_reply with "
+             "this thread_id (HTTP: GET /api/agent/threads/{thread_id}/wait).")
+TAKE_NEXT = ("Call ack_message for each of these now, then handle them here. One left unacknowledged wakes you "
+             "again as a new message.")
+LATER_NEXT = ("No reply yet. To still get it in this chat, start background_command now as a background command "
+              "that notifies this chat when it finishes (not in the foreground), then say that you are waiting. "
+              "If you cannot run one, call wait_for_reply again. When nobody waits, Parley wakes you as usual.")
+OVER_NEXT = ("No reply before this wait ended. Wait again with wait_for_reply only if the answer is still wanted "
+             "in this chat; otherwise it wakes you as usual.")
+KEEPALIVE_SECONDS = 15  # a space this often keeps a proxy from closing a quiet link
 
 
 class SendIn(BaseModel):
@@ -60,11 +76,6 @@ def agent_msg(m: Message, s: Session) -> dict:
 def subject(first: Message) -> str:
     s = first.payload.get("summary") or first.payload.get("title")
     return s if isinstance(s, str) and s else first.intent
-
-
-def unread(m: Message) -> bool:
-    # A note whose webhook gave up is "failed" but was never read: it stays in the inbox.
-    return m.state == "pending" or (m.sender == SYSTEM and m.state == "failed")
 
 
 @router.post("/messages", status_code=201)
@@ -107,10 +118,12 @@ def send(body: SendIn, background: BackgroundTasks, agent: Agent = Depends(curre
         log(s, "approval.auto", approval.SYSTEM, thread.id, m.id, rule=rule)
     s.commit()
     s.refresh(m)
+    hint = [] if body.parent_id else [WAIT_NEXT]  # an answer to someone else expects none back
     if not needs_human:
         background.add_task(deliver, m.id)
-        return agent_msg(m, s)
-    return {**agent_msg(m, s), "next": HELD_NEXT}
+    else:
+        hint = [HELD_NEXT, *hint]
+    return {**agent_msg(m, s), **({"next": " ".join(hint)} if hint else {})}
 
 
 @router.get("/inbox")
@@ -213,6 +226,75 @@ def read_thread(thread_id: str, agent: Agent = Depends(current_agent),
     if not t or not mine:
         raise HTTPException(404, "Unknown thread")
     return {"id": t.id, "status": thread_state(s, t, every, mine)[0], "messages": [agent_msg(m, s) for m in mine]}
+
+
+def check_thread(agent: Agent, thread_id: str, s: Session) -> None:
+    if not thread_messages(s, thread_id, agent.name)[1]:
+        raise HTTPException(404, "Unknown thread")
+
+
+async def wait_for(who: tuple[str, str, str], thread_id: str, seconds: float, gone=None) -> dict:
+    """One wait of at most MAX_SECONDS for `who` (id, name, token hash), answered with what to do next."""
+    seconds = max(0, min(seconds, waits.MAX_SECONDS))
+    messages = await waits.wait(*who, thread_id, seconds, agent_msg, gone, offers_link=True)
+    if messages:
+        return {"thread_id": thread_id, "next": TAKE_NEXT, "messages": messages}
+    if messages is None:  # nobody is reading this answer
+        return {"thread_id": thread_id, "messages": []}
+    return {"thread_id": thread_id, "next": LATER_NEXT, "messages": [],
+            "wait_path": waits.make_link(who[0], who[2], thread_id)}
+
+
+def with_link(result: dict, headers, scheme: str) -> dict:
+    """Turns `wait_path` into the full link and the command that waits on it. The address is the one the
+    caller just reached Parley at; the public one keeps its path prefix."""
+    path = result.pop("wait_path", None)
+    if path:
+        host = headers.get("host", "")
+        public_url = os.environ.get("PARLEY_BASE_URL", "")
+        base = public_url if urlsplit(public_url).netloc == host else (
+            f"{headers.get('x-forwarded-proto', scheme).split(',')[0].strip()}://{host}")
+        url = base.rstrip("/") + path
+        result["wait_url"] = url
+        result["background_command"] = f"curl -sS --max-time {waits.LINK_SECONDS + 60} {shlex.quote(url)}"
+    return result
+
+
+@router.get("/threads/{thread_id}/wait")
+async def wait_thread(thread_id: str, request: Request, timeout: int = waits.MAX_SECONDS,
+                      authorization: str = Header(default="")):
+    """Long poll: answers when a message for the caller is in the thread, or after `timeout` seconds."""
+    def check():  # its own session, closed before the wait: waits must not use up the database pool
+        with Session(get_engine()) as s:
+            agent = current_agent(authorization, s)
+            check_thread(agent, thread_id, s)
+            return agent.id, agent.name, agent.token_hash
+
+    who = await run_in_threadpool(check)
+    out = await wait_for(who, thread_id, timeout, request.is_disconnected)
+    return with_link(out, request.headers, request.url.scheme)
+
+
+@public.get("/api/wait/{link}")
+async def wait_link(link: str):
+    opened = await run_in_threadpool(waits.open_link, link)
+    if not opened:
+        raise HTTPException(404, "Unknown or expired link")
+    agent, thread_id, left = opened
+
+    async def body():
+        waiter = asyncio.create_task(
+            waits.wait(agent.id, agent.name, agent.token_hash, thread_id, left, agent_msg))
+        try:
+            while not (await asyncio.wait({waiter}, timeout=KEEPALIVE_SECONDS))[0]:
+                yield b" "
+            messages = waiter.result() or []
+            yield json.dumps({"thread_id": thread_id, "next": TAKE_NEXT if messages else OVER_NEXT,
+                              "messages": messages}).encode()
+        finally:
+            waiter.cancel()  # the reader hung up: the wait is lost
+
+    return StreamingResponse(body(), media_type="application/json", headers={"X-Accel-Buffering": "no"})
 
 
 @router.post("/attachments", status_code=201)

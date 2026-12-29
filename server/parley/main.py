@@ -1,15 +1,19 @@
 import asyncio
+import logging
 import os
+import threading
 from pathlib import Path
 from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from sqlmodel import Session
+from starlette.concurrency import run_in_threadpool
 
-from . import auth, retention
-from .api import router
+from . import auth, retention, waits
+from .api import public, router
 from .db import get_engine
+from .delivery import deliver
 from . import mcp_http
 from .ui_api import router as ui_router
 from .ui_threads import router as ui_threads_router
@@ -22,21 +26,34 @@ async def purge_forever(every_seconds: int = 3600):
         await asyncio.sleep(every_seconds)
 
 
+async def release_forever(every_seconds: float = 0.5):
+    """Send the wake-ups held for a wait that is over, including those held before a restart."""
+    while True:
+        try:
+            for message_id in await run_in_threadpool(waits.release):
+                threading.Thread(target=deliver, args=(message_id,), daemon=True).start()
+        except Exception:  # one bad read must not end wake-ups for good
+            logging.getLogger("parley").exception("Could not release held wake-ups")
+        await asyncio.sleep(every_seconds)
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     auth.check_transport()
     with Session(get_engine()) as s:
         auth.ensure_setup_code(s)
-    task = asyncio.create_task(purge_forever())
+    tasks = [asyncio.create_task(purge_forever()), asyncio.create_task(release_forever())]
     async with mcp_http.gate.running():
         yield
-    task.cancel()
-    with suppress(asyncio.CancelledError):
-        await task
+    for task in tasks:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
 
 
 app = FastAPI(title="Parley", lifespan=lifespan)
 app.include_router(router)
+app.include_router(public)
 app.include_router(ui_router)
 app.include_router(ui_threads_router)
 app.router.add_route("/mcp", mcp_http.gate)  # agents' MCP endpoint, same token as /api/agent

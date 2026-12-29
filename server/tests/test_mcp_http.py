@@ -56,7 +56,7 @@ def test_lists_message_tools_without_file_tools(env):
     c, t = env
     r = rpc(c, t["hermes"], "tools/list")
     names = {x["name"] for x in r.json()["result"]["tools"]}
-    assert names == {"list_agents", "list_threads", "send_message", "read_inbox", "ack_message", "read_thread", "set_thread_status"}
+    assert names == {"list_agents", "list_threads", "send_message", "read_inbox", "ack_message", "read_thread", "set_thread_status", "wait_for_reply"}
 
 
 def test_send_inbox_ack_roundtrip_as_the_token_owner(env):

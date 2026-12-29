@@ -101,6 +101,13 @@ class Setting(SQLModel, table=True):
     value: str
 
 
+class HeldWake(SQLModel, table=True):
+    """A wake-up not sent because its recipient is waiting on the thread (see waits)."""
+
+    message_id: str = Field(primary_key=True)
+    until: float = 0  # unix seconds; set once a wait returned the message, for its acknowledgement
+
+
 class EventSubscription(SQLModel, table=True):
     id: str = Field(primary_key=True)
     agent_id: str = Field(index=True)

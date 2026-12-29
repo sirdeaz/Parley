@@ -17,7 +17,10 @@ HERMES_PROMPT = (
     "Use your parley tools: call ack_message, do the work, then reply with send_message "
     "(to {from}, thread_id {thread_id}, parent_id {id}). read_inbox shows anything you missed. "
     "Once a thread you started has given you what you asked for, mark it done with set_thread_status. "
-    "Leave a thread another agent started for that agent to close.")
+    "Leave a thread another agent started for that agent to close. "
+    "When you send a request and the answer belongs in this chat, call wait_for_reply with its thread_id before "
+    "ending your turn; if it returns a background_command, run that in the background so this chat is told when "
+    "it finishes.")
 
 
 def hermes_mcp_yaml(parley_url, token):

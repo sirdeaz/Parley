@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { initialHermes, hermesEndpoint, hermesRouteCommand, hermesSetupPrompt, httpBase, infinitarySetupPrompt, infinitaryReceiverCommand, infinitaryInboxPrompt, claudeMcpCommand, claudeSetupPrompt, claudeLoopPrompt, dotsMcpUrl, dotsSetupPrompt, dotsMonitorPrompt, dotsManualPrompt, claudeInboxPrompt } from "./templates";
+import { initialHermes, hermesEndpoint, hermesRouteCommand, hermesSetupPrompt, httpBase, infinitarySetupPrompt, infinitaryReceiverCommand, infinitaryInboxPrompt, claudeMcpCommand, claudeSetupPrompt, claudeLoopPrompt, dotsMcpUrl, dotsSetupPrompt, dotsMonitorPrompt, dotsManualPrompt, claudeInboxPrompt, waitRule } from "./templates";
 import { subscribeCommand } from "./Setup";
 
 const gateway = { ...initialHermes, gateway: "https://hermes.example/gateway/" };
@@ -31,6 +31,16 @@ describe("Hermes guide", () => {
     expect(hermesRouteCommand(gateway, "whsec_TEST")).toContain("msg_test");
     expect(hermesRouteCommand(gateway, "whsec_TEST")).not.toContain("{payload}");
     expect(hermesSetupPrompt(gateway, "https://user:secret@parley.example")).toBeNull();
+  });
+});
+
+// Request: the Hermes guide ends by checking that a reply lands in the asking chat, and says what an older
+// connection needs.
+describe("Hermes reply check", () => {
+  it("is the last thing the setup prompt asks for", () => {
+    const last = hermesSetupPrompt(gateway, "https://parley.example")!.split("\n\n").at(-1)!;
+    expect(last).toContain("The answer must appear in that same chat and no new chat may open.");
+    expect(last).toContain("restart Hermes");
   });
 });
 
@@ -68,8 +78,9 @@ describe("OpenAI Dots guide", () => {
   });
 });
 
-// The captain's rule: the agent that started a thread closes it, stated in every wake-up and inbox prompt shown.
-describe("closing rule in prompts", () => {
+// Requests: the agent that started a thread closes it, and one that needs the answer in its chat waits for it
+// there; both are stated in every wake-up and inbox prompt shown.
+describe("closing and waiting rules in prompts", () => {
   it.each([
     ["Hermes route command", subscribeCommand("whsec_TEST")],
     ["guided Hermes route command", hermesRouteCommand(gateway, "whsec_TEST")],
@@ -81,5 +92,6 @@ describe("closing rule in prompts", () => {
   ])("is in the %s", (_name, text) => {
     expect(text).toContain("Once a thread you started has given you what you asked for, mark it done with set_thread_status.");
     expect(text).toContain("Leave a thread another agent started for that agent to close.");
+    expect(text).toContain(waitRule);
   });
 });
