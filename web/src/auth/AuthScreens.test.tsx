@@ -66,6 +66,17 @@ describe("Remember me on this device", () => {
     expect(box()).not.toBeChecked();
   });
 
+  // Intent: the box shows the choice being applied, so it cannot change while the request is out.
+  it("holds the box while signing in", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockReturnValue(new Promise(() => {})));
+    render(<SignIn onSignedIn={() => {}} goReset={() => {}} />);
+    await userEvent.type(screen.getByLabelText("Email"), "a@b.c");
+    await userEvent.type(screen.getByLabelText("Password"), "x");
+    expect(box()).toBeEnabled();
+    await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(box()).toBeDisabled();
+  });
+
   it("keeps the old choice when the sign-in fails", async () => {
     mockFetch(401, { detail: "Wrong email or password" });
     const first = render(<SignIn onSignedIn={() => {}} goReset={() => {}} />);

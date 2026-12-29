@@ -130,6 +130,13 @@ def test_cli_reset(env, capsys):
     assert c.post("/api/ui/auth/redeem", headers=H, json={"token": token, "password": "reset password ok"}).status_code == 200
 
 
+@pytest.fixture()
+def lifetimes(monkeypatch):
+    """The documented defaults, whatever the caller's shell says."""
+    monkeypatch.setenv("PARLEY_SESSION_HOURS", "12")
+    monkeypatch.setenv("PARLEY_SESSION_MAX_DAYS", "30")
+
+
 # Intent (the sign-in's "Remember me on this device"): ticked lasts 30 days with no idle limit,
 # unticked ends after 12 hours without use and 30 days at most.
 @pytest.mark.parametrize("remember, idle, signed_in", [
@@ -139,7 +146,7 @@ def test_cli_reset(env, capsys):
     (False, timedelta(hours=11), True),
     (False, timedelta(hours=12, minutes=1), False),
 ])
-def test_how_long_a_sign_in_lasts(env, remember, idle, signed_in):
+def test_how_long_a_sign_in_lasts(env, lifetimes, remember, idle, signed_in):
     c, code = env
     setup_owner(c, code)
     r = c.post("/api/ui/auth/login", headers=H,
@@ -151,7 +158,7 @@ def test_how_long_a_sign_in_lasts(env, remember, idle, signed_in):
     assert c.get("/api/ui/auth/me").status_code == (200 if signed_in else 401)
 
 
-def test_remember_outlives_a_shorter_configured_cap_in_the_cookie_too(env, monkeypatch):
+def test_remember_outlives_a_shorter_configured_cap_in_the_cookie_too(env, lifetimes, monkeypatch):
     c, code = env
     setup_owner(c, code)
     monkeypatch.setenv("PARLEY_SESSION_MAX_DAYS", "7")
@@ -161,6 +168,16 @@ def test_remember_outlives_a_shorter_configured_cap_in_the_cookie_too(env, monke
     assert "Max-Age=2592000" in r.headers["set-cookie"]
     age_sessions(timedelta(days=8))
     assert c.get("/api/ui/auth/me").status_code == 200
+
+
+# Intent: unticked behaves as before, so a shortened idle limit reaches a session already signed in on its next use.
+def test_a_shortened_idle_limit_still_reaches_an_unticked_session(env, lifetimes, monkeypatch):
+    c, code = env
+    setup_owner(c, code)
+    monkeypatch.setenv("PARLEY_SESSION_HOURS", "1")
+    assert c.get("/api/ui/auth/me").status_code == 200
+    age_sessions(timedelta(hours=2))
+    assert c.get("/api/ui/auth/me").status_code == 401
 
 
 def age_sessions(by):

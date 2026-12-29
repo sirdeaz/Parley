@@ -25,7 +25,7 @@ class UserSession(SQLModel, table=True):
     user_id: str = Field(foreign_key="user.id", index=True)
     token_hash: str = Field(unique=True, index=True)
     created_at: NaiveDatetime = Field(default_factory=utcnow)
-    expires_at: NaiveDatetime  # sliding
+    expires_at: NaiveDatetime  # idle limit, slides with use; a remembered session's never moves
     absolute_expires_at: NaiveDatetime
 
 

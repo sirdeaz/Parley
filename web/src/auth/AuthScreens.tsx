@@ -11,7 +11,7 @@ function rememberedChoice(): boolean {
 }
 
 function keepChoice(on: boolean) {
-  try { localStorage.setItem(REMEMBER_KEY, on ? "1" : "0"); } catch { /* the box starts unticked next time */ }
+  try { localStorage.setItem(REMEMBER_KEY, on ? "1" : "0"); } catch { /* sign-in goes on; the device keeps whatever choice it held */ }
 }
 
 function PasswordCount({ n }: { n: number }) {
@@ -61,7 +61,7 @@ export function SignIn({ onSignedIn, goReset, goSetup, notice }:
       <Field id="si-email" label="Email" type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} />
       <Field id="si-pw" label="Password" type="password" autoComplete="current-password" value={pw} onChange={(e) => setPw(e.target.value)} />
       <label className="flex min-h-11 cursor-pointer items-start gap-2.5 py-1">
-        <input type="checkbox" className="m-0 mt-px size-5 flex-none accent-primary" checked={remember}
+        <input type="checkbox" className="m-0 mt-px size-5 flex-none accent-primary" checked={remember} disabled={busy}
           onChange={(e) => setRemember(e.target.checked)} aria-labelledby="si-remember" aria-describedby="si-remember-help" />
         <span>
           <span id="si-remember" className="block text-sm font-semibold">Remember me on this device</span>
