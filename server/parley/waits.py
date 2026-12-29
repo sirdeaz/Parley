@@ -7,6 +7,7 @@ restart of Parley included, still ends in the usual one. All of this assumes one
 import asyncio
 import hashlib
 import hmac
+import json
 import os
 import threading
 import time
@@ -25,11 +26,13 @@ from .visibility import RELEASED, UNREAD, unread
 MAX_SECONDS = 280  # one call: under the 300 s that agents commonly allow a tool
 LINK_SECONDS = 3600
 POLL_SECONDS = 0.3
+RETRY_SECONDS = 30  # between tries of a held wake-up whose dispatch raised
 
 _lock = threading.Lock()
 _waiting: Counter = Counter()  # (agent name, thread id) -> open waits
 _link_grace: dict = {}  # (agent name, thread id) -> until when the offered link may still be picked up
 _dispatching: set = set()  # message ids `release` handed out whose dispatch has not finished
+_retry_at: dict = {}  # message id -> when a dispatch that raised may be tried again
 _stopping = threading.Event()  # Parley is shutting down: open waits end now
 
 
@@ -61,14 +64,22 @@ def registered(agent: str, thread_id: str):
                 del _waiting[agent, thread_id]
 
 
-def hold(s: Session, m: Message) -> bool:
-    """For delivery: True when this wake-up must not be sent now; `release` sends it if that changes."""
+def hold(s: Session, m: Message, notified: list = ()) -> bool:
+    """For delivery: True when this wake-up must not be sent now; `release` sends it if that changes.
+    `notified` are the event subscriptions that already took it, which the later send leaves out."""
     held = s.get(HeldWake, m.id)
     if waiting(m.recipient, m.thread_id) or (held and held.until > time.time()):
         s.exec(insert(HeldWake).values(message_id=m.id, until=0).on_conflict_do_nothing())
+        if notified:
+            s.exec(update(HeldWake).where(HeldWake.message_id == m.id).values(notified=json.dumps(list(notified))))
         s.commit()
         return True
     return False
+
+
+def notified(s: Session, m: Message) -> list:
+    held = s.get(HeldWake, m.id)
+    return json.loads(held.notified) if held else []
 
 
 def discharge(s: Session, m: Message) -> None:
@@ -97,7 +108,7 @@ def release() -> list[str]:
             m = s.get(Message, held.message_id)
             if not m or not unread(m) or (held.until and _answered(s, m)):
                 s.delete(held)
-            elif (m.id not in _dispatching and held.until <= time.time()
+            elif (m.id not in _dispatching and _retry_at.get(m.id, 0) <= time.time() and held.until <= time.time()
                   and not waiting(m.recipient, m.thread_id)):
                 due.append(m.id)
         s.commit()
@@ -105,22 +116,26 @@ def release() -> list[str]:
     return due
 
 
-def dispatched(message_id: str) -> None:
-    """A released message whose dispatch ended. One that raised is not reported, so it is not retried
-    in a loop; its row sends it after a restart."""
+def dispatched(message_id: str, failed: bool = False) -> None:
+    """A released message whose dispatch ended. One that raised stays owed and is tried again later."""
+    if failed:
+        _retry_at[message_id] = time.time() + RETRY_SECONDS
+    else:
+        _retry_at.pop(message_id, None)
     _dispatching.discard(message_id)
 
 
 def start() -> None:
     _stopping.clear()
     _dispatching.clear()
+    _retry_at.clear()
 
 
 def stop() -> None:
     _stopping.set()
 
 
-def _take(agent_id: str, token_hash: str, thread_id: str, present) -> list[dict] | None:
+def _take(agent_id: str, token_hash: str, thread_id: str, present, expires: float | None) -> list[dict] | None:
     """The unread messages to the caller in the thread, noted as handed over. None: its token is gone.
 
     A message not yet delivered now owes a wake-up unless the agent acknowledges it in time. One whose
@@ -141,6 +156,9 @@ def _take(agent_id: str, token_hash: str, thread_id: str, present) -> list[dict]
                 s.exec(row.on_conflict_do_update(index_elements=["message_id"], set_={"until": until}))
                 m.delivered_at, m.last_error = now(), None
                 s.add(Event(kind="delivery.waited", actor=agent.name, thread_id=thread_id, message_id=m.id))
+        if expires and time.time() >= expires:  # the read outlived the link: nothing is handed over
+            s.rollback()
+            return []
         s.commit()
         return [present(m, s) for m in rows]
 
@@ -159,7 +177,7 @@ async def wait(agent_id: str, agent: str, token_hash: str, thread_id: str, secon
                 return None
             if _stopping.is_set() or (expires and time.time() >= expires):
                 return []
-            out = await run_in_threadpool(_take, agent_id, token_hash, thread_id, present)
+            out = await run_in_threadpool(_take, agent_id, token_hash, thread_id, present, expires)
             if out is None or out:
                 return out
             left = deadline - time.monotonic()

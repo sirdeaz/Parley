@@ -325,7 +325,8 @@ export function Setup({ agent, creds, owner, isNew, initialTemplate = "manual", 
           </>
         )}
         {(!guided || advanced) && <>
-          <div className="pl-cap">Add this to the agent's instructions, so an answer comes back to the chat that asked.</div>
+          <div className="pl-cap">{guided ? "The prompts in this guide already include this rule. Add it yourself only if you set the agent up another way."
+            : "Add this to the agent's instructions, so an answer comes back to the chat that asked."}</div>
           <Snippet label="waiting rule" text={tools === "api" ? httpWaitRule(parleyUrl) : waitRule} />
         </>}
         {(!guided || advanced) && <Examples>

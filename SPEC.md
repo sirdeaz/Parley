@@ -26,7 +26,7 @@ Non-goals for v1: running agents itself, role-based routing, heavy auth (OAuth, 
 - Addressing is **by name** in v1. Roles may come later.
 - Delivery is by **webhook**: the broker POSTs to the recipient's endpoint. Nothing stays connected between agents; quiet weeks cost nothing.
 - A message stays `pending` until the recipient **acknowledges**.
-- On failure the broker retries, **two retries** in v1 (configurable). After that the message is marked `failed`, shown as failed in the dashboard, and **a failure message is posted into the same thread to the sender** and delivered to the sender's webhook, so the caller learns about it. A notice whose own delivery fails stays in the inbox and produces no further notice.
+- On failure the broker retries, **two retries** in v1 (configurable). After that the message is marked `failed`, shown as failed in the dashboard, and **a failure message is posted into the same thread to the sender**, returned by the sender's wait on that thread or else delivered to its webhook, so the caller learns about it. A notice whose own delivery fails stays in the inbox and produces no further notice.
 
 ### 3.2 Approval mode (broker level)
 - The broker has its own approval mode, modeled on coding-agent permission modes: strict first, loosened as trust grows, up to auto.

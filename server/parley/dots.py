@@ -119,17 +119,20 @@ def rpc(agent_id, token_hash, method, params):
         return {"result": {"id": sid, "refreshBefore": expires, "cursor": None, "truncated": False}}
 
 
-def notify(agent_id, message, retries, backoff, hold=lambda: False):
+def notify(agent_id, message, retries, backoff, took=(), hold=lambda done: False):
     """Best-effort wake-ups. The inbox remains authoritative even if a callback fails.
 
-    `hold` is asked before every attempt. None when it said to wait, else whether a subscriber took the event."""
+    `took` are subscriptions that already have the event. `hold` is asked before every attempt, with all
+    that have it by then. None when it said to wait, else the ids of all that took it."""
     event = {"name": NAME, "eventId": message.id, "cursor": None,
              "timestamp": message.created_at.replace(tzinfo=timezone.utc).isoformat(),
              "data": {"message_id": message.id, "thread_id": message.thread_id}}
     with Session(get_engine()) as s:
         ids = s.exec(select(EventSubscription.id).where(EventSubscription.agent_id == agent_id)).all()
-    sent = False
+    took = list(took)
     for sid in ids:
+        if sid in took:
+            continue
         for attempt in range(retries + 1):
             with Session(get_engine()) as s:
                 sub = s.get(EventSubscription, sid)
@@ -140,7 +143,7 @@ def notify(agent_id, message, retries, backoff, hold=lambda: False):
                     s.delete(sub)
                     s.commit()
                     break
-            if hold():
+            if hold(took):
                 return None
             try:
                 status, _ = post(sub, message.id, event)
@@ -154,9 +157,10 @@ def notify(agent_id, message, retries, backoff, hold=lambda: False):
                     if current and current.expires == sub.expires:
                         s.delete(current)
                         s.commit()
-            sent = sent or 200 <= status < 300
+            if 200 <= status < 300:
+                took.append(sid)
             if status < 500 and status not in (408, 429):
                 break
             if attempt < retries:
                 time.sleep(backoff(attempt + 1))
-    return sent
+    return took

@@ -56,7 +56,9 @@ Secrets: `PARLEY_URL` is the broker address and `PARLEY_TOKEN` is the agent's `p
 main README for the exact variables).
 
 `parley-mcp` carries its own tool list. After an update that adds a tool, such as `wait_for_reply`,
-update the Parley server package on this computer and restart the MCP program (or Infinitary).
+update the Parley server package on this computer and restart the MCP program (or Infinitary). If
+Infinitary runs `parley-mcp` as an integration, choose **Check now** in its menu afterwards: Infinitary keeps
+its own list of a program's actions.
 
 ## 4. Try it
 

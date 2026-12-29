@@ -28,8 +28,12 @@ async def purge_forever(every_seconds: int = 3600):
 
 
 def dispatch(message_id: str):
-    deliver(message_id)
-    waits.dispatched(message_id)
+    failed = True
+    try:
+        deliver(message_id)
+        failed = False
+    finally:
+        waits.dispatched(message_id, failed)
 
 
 def end_waits_on_stop():
@@ -52,8 +56,9 @@ class HideWaitLinks(logging.Filter):
 
     def filter(self, record):
         args = record.args
-        if isinstance(args, tuple) and len(args) > 2 and str(args[2]).startswith("/api/wait/"):
-            record.args = (*args[:2], "/api/wait/[hidden]", *args[3:])
+        if isinstance(args, tuple) and len(args) > 2 and "/api/wait/" in str(args[2]):
+            prefix = str(args[2]).split("/api/wait/", 1)[0]  # a deployment's root path, if it has one
+            record.args = (*args[:2], prefix + "/api/wait/[hidden]", *args[3:])
         return True
 
 
@@ -62,7 +67,11 @@ async def release_forever(every_seconds: float = 0.5):
     while True:
         try:
             for message_id in await run_in_threadpool(waits.release):
-                threading.Thread(target=dispatch, args=(message_id,), daemon=True).start()
+                try:
+                    threading.Thread(target=dispatch, args=(message_id,), daemon=True).start()
+                except RuntimeError:  # no thread to be had
+                    waits.dispatched(message_id, failed=True)
+                    logging.getLogger("parley").exception("Could not start a held wake-up")
         except Exception:  # one bad read must not end wake-ups for good
             logging.getLogger("parley").exception("Could not release held wake-ups")
         await asyncio.sleep(every_seconds)

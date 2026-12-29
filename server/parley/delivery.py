@@ -72,13 +72,13 @@ def deliver(message_id: str, client: httpx.Client | None = None) -> None:
                 return
             if waits.hold(s, m):
                 return
-            sent = False
+            took = waits.notified(s, m)  # subscriptions that had it before an earlier hold
             if agent and not agent.revoked:
-                sent = dots.notify(agent.id, m, retries(s), backoff, hold=lambda: waits.hold(s, m))
-            if sent is None:  # a wait began before the events went out
+                took = dots.notify(agent.id, m, retries(s), backoff, took, hold=lambda done: waits.hold(s, m, done))
+            if took is None:  # a wait began before all events went out
                 return
             if not agent or not agent.webhook_url:  # no webhook: it reads its inbox
-                if sent:
+                if took:
                     m.delivered_at = now()
                 waits.discharge(s, m)
                 s.commit()
@@ -86,7 +86,12 @@ def deliver(message_id: str, client: httpx.Client | None = None) -> None:
             body = json.dumps(_payload(m)).encode()
             n_retries = retries(s)
             for attempt in range(1, n_retries + 2):
-                if waits.hold(s, m):  # a wait that began meanwhile takes over
+                if waits.hold(s, m, took):  # a wait that began meanwhile takes over
+                    return
+                s.refresh(agent)
+                if agent.revoked:  # access ended while the wake-up was held or retrying
+                    waits.discharge(s, m)
+                    s.commit()
                     return
                 ts = str(int(time.time()))
                 try:

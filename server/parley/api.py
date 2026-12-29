@@ -32,8 +32,8 @@ CLOSE_NEXT = "If this settles your request, mark the thread done with set_thread
 WAITING_ON = ("you", "them", "approval")
 WAIT_NEXT = ("If the answer belongs in this chat, wait for it now, before ending your turn: wait_for_reply with "
              "this thread_id (HTTP: GET /api/agent/threads/{thread_id}/wait).")
-TAKE_NEXT = ("Call ack_message for each of these now, then handle them here. One left unacknowledged wakes you "
-             "again as a new message.")
+TAKE_NEXT = ("Call ack_message for each of these now, then handle them here. If you were not already woken for "
+             "one, leaving it unacknowledged wakes you for it.")
 LATER_NEXT = ("No reply yet. To still get it in this chat, start background_command now as a background command "
               "that notifies this chat when it finishes (not in the foreground), then say that you are waiting. "
               "If you cannot run one, call wait_for_reply again. When nobody waits, Parley wakes you as usual.")
@@ -288,7 +288,7 @@ async def wait_link(link: str):
         try:
             while not (await asyncio.wait({waiter}, timeout=KEEPALIVE_SECONDS))[0]:
                 yield b" "
-            messages = waiter.result() or []
+            messages = (waiter.result() or []) if time.time() < expires else []
             yield json.dumps({"thread_id": thread_id, "next": TAKE_NEXT if messages else OVER_NEXT,
                               "messages": messages}).encode()
         finally:

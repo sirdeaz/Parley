@@ -106,6 +106,7 @@ class HeldWake(SQLModel, table=True):
 
     message_id: str = Field(primary_key=True)
     until: float = 0  # unix seconds; set once a wait returned the message, for its acknowledgement
+    notified: str = "[]"  # JSON ids of event subscriptions that took it before the rest was held
 
 
 class EventSubscription(SQLModel, table=True):
