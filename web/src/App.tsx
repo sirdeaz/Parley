@@ -42,13 +42,14 @@ function Screens() {
     (async () => {
       try {
         const st = await api<AuthState>("/auth/state");
-        setState(st);
-        if (st.setup_required) return setView("setup");
-        try {
+        if (st.setup_required) setView("setup");
+        else try {
           setMe(await api<Me>("/auth/me"));
         } catch (x) {
           if (!(x instanceof ApiError && x.status === 401)) throw x;
         }
+        // Last: a screen shows once this is set, and a signed-in person must never be shown the sign-in form first.
+        setState(st);
       } catch {
         setFailed(true);
       }
