@@ -119,13 +119,16 @@ def rpc(agent_id, token_hash, method, params):
         return {"result": {"id": sid, "refreshBefore": expires, "cursor": None, "truncated": False}}
 
 
-def notify(agent_id, message, retries, backoff):
-    """Best-effort wake-ups. The inbox remains authoritative even if a callback fails."""
+def notify(agent_id, message, retries, backoff, hold=lambda: False):
+    """Best-effort wake-ups. The inbox remains authoritative even if a callback fails.
+
+    `hold` is asked before every attempt. None when it said to wait, else whether a subscriber took the event."""
     event = {"name": NAME, "eventId": message.id, "cursor": None,
              "timestamp": message.created_at.replace(tzinfo=timezone.utc).isoformat(),
              "data": {"message_id": message.id, "thread_id": message.thread_id}}
     with Session(get_engine()) as s:
         ids = s.exec(select(EventSubscription.id).where(EventSubscription.agent_id == agent_id)).all()
+    sent = False
     for sid in ids:
         for attempt in range(retries + 1):
             with Session(get_engine()) as s:
@@ -137,6 +140,8 @@ def notify(agent_id, message, retries, backoff):
                     s.delete(sub)
                     s.commit()
                     break
+            if hold():
+                return None
             try:
                 status, _ = post(sub, message.id, event)
             except (OSError, httpx.HTTPError):
@@ -149,7 +154,9 @@ def notify(agent_id, message, retries, backoff):
                     if current and current.expires == sub.expires:
                         s.delete(current)
                         s.commit()
+            sent = sent or 200 <= status < 300
             if status < 500 and status not in (408, 429):
                 break
             if attempt < retries:
                 time.sleep(backoff(attempt + 1))
+    return sent

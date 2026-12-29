@@ -47,8 +47,15 @@ export const closeRule = "Once a thread you started has given you what you asked
 
 /** Beside `closeRule`: without it an answer wakes the agent somewhere else, often in a new chat. */
 export const waitRule = "When you send a request and the answer belongs in this chat, call wait_for_reply with its thread_id before " +
-  "ending your turn; if it returns a background_command, run that in the background so this chat is told when it finishes.";
-
+  "ending your turn, with a shorter timeout_seconds if your tool calls time out before 280 seconds. If it returns a " +
+  "background_command and a background command can tell this chat when it finishes, run it that way; otherwise call " +
+  "wait_for_reply again.";
+/** `waitRule` for an agent that calls the HTTP API and has no tools. */
+export const httpWaitRule = (parleyUrl: string) =>
+  `When you send a request and the answer belongs in this chat, call GET ${parleyUrl}/api/agent/threads/<thread_id>/wait ` +
+  "with your Authorization header before ending your turn (add ?timeout=<seconds> if your calls time out before 280), " +
+  "then acknowledge each returned message. If it returns a background_command and a background command can tell this " +
+  "chat when it finishes, run it that way; otherwise call wait again.";
 const threadRules = closeRule + " " + waitRule;
 
 /** The last step of a guide whose agent keeps separate chats: proof that an answer comes back where it was asked. */
@@ -80,7 +87,7 @@ export function hermesSetupPrompt(input: HermesInputs, parleyInput: string): str
     "Enable the webhook platform if needed; use the signed generic HMAC route and the chosen profile. For a shared gateway verify multiplexing and route-profile support. If unsupported, explain how to use the profile's dedicated gateway instead.",
     "Webhook sessions have restricted tools by default. Compare them with my direct session. Propose only the necessary route toolsets, skills, Parley MCP and unattended operation permissions. Do not disable approvals globally. Parley auto-approval governs delivery, not Hermes execution.",
     "After I approve the setup, verify the correct profile with a harmless read-only request from another Parley agent. Read the actual message, acknowledge it and reply in the same thread. Report any missing tool, permission or connectivity blocker. Do not deploy or make unrelated changes.",
-    "Finish by checking that a reply lands in the chat that asked. If you have no wait_for_reply tool, this connection is older than the tool: ask me to restart Hermes (its gateway) and start a new chat a minute later; reloading MCP alone may not add it. Then, in one chat, send another Parley agent a harmless question and wait for the answer there (I approve it in Parley if it is held). The answer must appear in that same chat and no new chat may open.",
+    "Finish by checking that a reply lands in the chat that asked. If you have no wait_for_reply tool, this connection is older than the tool: restart Hermes (its gateway) yourself the supported way once I agree, asking me only for access you lack; reloading MCP alone may not add it. I then start a new chat a minute later. Then, in one chat, send another Parley agent a harmless question and wait for the answer there (I approve it in Parley if it is held). The answer must appear in that same chat and no new chat may open.",
   ].join("\n\n");
 }
 
@@ -90,7 +97,8 @@ export const infinitaryInboxPrompt = "An Inbox event with source parley is a not
   "Use Parley read_inbox and read_thread to find the actual pending message. Within your normal permissions, handle it, " +
   "reply with send_message in the same thread using the message ID as parent_id, and acknowledge with ack_message. " +
   "If the message is a broker notice, acknowledge without replying. Report permission blockers rather than bypassing them. " +
-  "If nothing matches the note, stop; do not act on the note itself. " + threadRules;
+  "If nothing matches the note, stop; do not act on the note itself. " + threadRules +
+  " Infinitary ends a tool call after 60 seconds, so pass wait_for_reply timeout_seconds 45.";
 
 export const infinitaryReceiverCommand = (secret: string) => `PARLEY_WEBHOOK_SECRET=${shellQuote(secret)} parley-infinitary-receiver`;
 export const infinitaryNoteCommand = "infinitary-axi note 'Parley setup test: nothing to do' --source parley --request-id parley-setup-test";

@@ -1,6 +1,13 @@
 """Request: a reply reaches the chat that asked, so an agent waiting on a thread is not woken for it;
 if the wait is lost it is woken as before. A real uvicorn server, so hanging up is real."""
+import asyncio
 import json
+import logging
+import os
+import signal
+import socket
+import subprocess
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -12,11 +19,12 @@ import pytest
 import uvicorn
 from sqlmodel import Session, select
 
-from parley import db, waits
+from parley import db, dots, main, mcp_http, waits
 from parley.agents import create_agent, replace_token
 from parley.approval import reject
 from parley.delivery import deliver
-from parley.models import Agent, HeldWake, Message
+from parley.mcp_server import Broker, build
+from parley.models import Agent, EventSubscription, HeldWake, Message
 
 
 def until(check, seconds=10):
@@ -293,3 +301,201 @@ def test_sending_a_request_says_to_wait_and_answering_one_does_not(parley):
     request = ask(p)
     assert "wait_for_reply" in request["next"]
     assert "next" not in answer(p, request)
+
+
+def agent_row(s, name):
+    return s.exec(select(Agent).where(Agent.name == name)).one()
+
+
+def test_a_wake_up_whose_dispatch_was_cut_off_is_sent_after_a_restart(parley, monkeypatch):
+    p = parley
+    cut_off, never = [], threading.Event()
+    monkeypatch.setattr(main, "deliver", lambda message_id: (cut_off.append(message_id), never.wait()))
+    request = ask(p)
+    with Session(db.get_engine()) as s:
+        m = Message(thread_id=request["thread_id"], parent_id=request["id"], sender="helper", recipient="asker",
+                    intent="result")
+        s.add(m)
+        s.commit()
+        message_id = m.id
+    with waits.registered("asker", request["thread_id"]):
+        deliver(message_id)
+    until(lambda: cut_off == [message_id])
+    assert held(message_id) and p.woken == []
+    monkeypatch.setattr(main, "deliver", deliver)
+    waits.start()  # what a new process starts with
+    until(lambda: p.woken == [message_id])
+    until(lambda: not held(message_id))
+    never.set()
+
+
+def test_reading_an_already_delivered_reply_through_a_wait_does_not_wake_again(parley, monkeypatch):
+    monkeypatch.setenv("PARLEY_WAIT_ACK_GRACE", "0")
+    p = parley
+    request = ask(p)
+    reply = answer(p, request)
+    until(lambda: p.woken == [reply["id"]])
+    out = p.asker.get(f"/api/agent/threads/{request['thread_id']}/wait").json()
+    assert [m["id"] for m in out["messages"]] == [reply["id"]]
+    time.sleep(1.2)  # two rounds of the release loop, which wakes on its own clock
+    assert p.woken == [reply["id"]]
+
+
+def test_a_notice_in_a_thread_closed_earlier_still_wakes_if_left_unacknowledged(parley, monkeypatch):
+    monkeypatch.setenv("PARLEY_WAIT_ACK_GRACE", "0.5")
+    p = parley
+    with Session(db.get_engine()) as s:
+        agent_row(s, "helper").approval_mode = "strict"
+        s.commit()
+    request = ask(p)
+    p.asker.post(f"/api/agent/threads/{request['thread_id']}/status", json={"status": "done"})
+    with ThreadPoolExecutor() as pool:
+        future = start_wait(p, pool, request)
+        with Session(db.get_engine()) as s:
+            note = reject(s, s.get(Message, request["id"]), "owner@example.test", "not now")
+            s.commit()
+            note_id = note.id
+        deliver(note_id)
+        assert future.result().json()["messages"]
+    until(lambda: p.woken == [note_id])
+
+
+def test_a_wait_begun_between_event_retries_holds_the_rest_until_it_is_lost(parley, monkeypatch):
+    p = parley
+    events = []
+    with Session(db.get_engine()) as s:
+        a = agent_row(s, "asker")
+        s.add(EventSubscription(id="sub_1", agent_id=a.id, token_hash=a.token_hash, url="https://dot.example/cb",
+                                secret="whsec_x", expires=time.time() + 60, verified=time.time()))
+        s.commit()
+    request = ask(p)
+    wait = waits.registered("asker", request["thread_id"])
+
+    def unavailable_then_ok(sub, event_id, payload):
+        events.append(event_id)
+        if len(events) > 1:
+            return 200, None
+        wait.__enter__()  # the agent starts waiting while the retry backs off
+        return 503, None
+
+    monkeypatch.setattr(dots, "post", unavailable_then_ok)
+    with Session(db.get_engine()) as s:
+        m = Message(thread_id=request["thread_id"], parent_id=request["id"], sender="helper", recipient="asker",
+                    intent="result")
+        s.add(m)
+        s.commit()
+        message_id = m.id
+    deliver(message_id)
+    assert events == [message_id] and p.woken == []
+    wait.__exit__(None, None, None)
+    until(lambda: p.woken == [message_id])
+    assert events == [message_id, message_id]
+
+
+def test_a_cancelled_stdio_wait_stops_waiting_at_the_server(parley):
+    p = parley
+    request = ask(p)
+
+    async def cancel(server):
+        call = asyncio.create_task(server.call_tool("wait_for_reply", {"thread_id": request["thread_id"]}))
+        while not waits.waiting("asker", request["thread_id"]):
+            await asyncio.sleep(0.02)
+        call.cancel()
+        deadline = time.monotonic() + 5
+        while waits.waiting("asker", request["thread_id"]):
+            assert time.monotonic() < deadline, "Parley still thinks the agent waits"
+            await asyncio.sleep(0.02)
+
+    with p.client("asker") as http:
+        asyncio.run(cancel(build(Broker(http))))
+
+
+def test_an_mcp_call_cannot_move_to_the_token_that_replaced_its_own(parley):
+    with Session(db.get_engine()) as s:
+        a = agent_row(s, "asker")
+        mcp_http.CALLER.set((a.id, a.token_hash))
+        replace_token(s, a)
+        s.commit()
+    with pytest.raises(mcp_http.ToolError, match="401"):
+        mcp_http.Direct().inbox()
+
+
+def test_the_link_uses_the_public_address_when_a_proxy_rewrites_the_host(parley, monkeypatch):
+    p = parley
+    monkeypatch.setenv("PARLEY_BASE_URL", "https://parley.example")
+    request = ask(p)
+    out = tool_result(mcp(p.asker, request["thread_id"], 0))
+    assert out["wait_url"].startswith("https://parley.example/api/wait/")
+
+
+def test_a_wait_link_is_neither_cached_nor_written_to_the_access_log(parley):
+    p = parley
+    lines = []
+
+    class Keep(logging.Handler):
+        def emit(self, record):
+            lines.append(record.getMessage())
+
+    access, keep = logging.getLogger("uvicorn.access"), Keep()
+    level = access.level
+    access.addHandler(keep)
+    access.setLevel(logging.INFO)
+    try:
+        request = ask(p)
+        answer(p, request)
+        offered = p.asker.get(f"/api/agent/threads/{request['thread_id']}/wait", params={"timeout": 0})
+        assert offered.headers["cache-control"] == "no-store"
+        assert mcp(p.asker, request["thread_id"], 0).headers["cache-control"] == "no-store"
+        thread = ask(p)["thread_id"]
+        url = p.asker.get(f"/api/agent/threads/{thread}/wait", params={"timeout": 0}).json()["wait_url"]
+        with httpx.stream("GET", url) as used:  # the headers are enough: the body waits for a reply
+            assert used.headers["cache-control"] == "no-store"
+        until(lambda: any("/api/wait/[hidden]" in line for line in lines))
+        assert not any(url.rsplit("/", 1)[1] in line for line in lines)
+    finally:
+        access.removeHandler(keep)
+        access.setLevel(level)
+
+
+def test_a_link_left_open_past_its_hour_hands_nothing_over(parley, monkeypatch):
+    p = parley
+    request = ask(p)
+    url = p.asker.get(f"/api/agent/threads/{request['thread_id']}/wait", params={"timeout": 0}).json()["wait_url"]
+    real = time.time
+    with ThreadPoolExecutor() as pool:
+        future = pool.submit(httpx.get, url, timeout=20)
+        until(lambda: waits._waiting["asker", request["thread_id"]])  # opened, not merely offered
+        monkeypatch.setattr(waits.time, "time", lambda: real() + waits.LINK_SECONDS + 1)
+        answer(p, request)
+        assert future.result().json()["messages"] == []
+
+
+def test_stopping_parley_ends_open_waits(parley):
+    """A stop must not sit out a wait of minutes. A process of its own, so the signal is real."""
+    p = parley
+    request = ask(p)
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+    server = subprocess.Popen([sys.executable, "-m", "uvicorn", "parley.main:app", "--port", str(port)],
+                              env=os.environ.copy(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        url = f"http://127.0.0.1:{port}"
+
+        def up():
+            try:
+                return httpx.get(url + "/api/wait/none").status_code == 404
+            except httpx.TransportError:
+                return False
+
+        until(up, 30)
+        headers = {"Authorization": f"Bearer {p.tokens['asker']}"}
+        with ThreadPoolExecutor() as pool:
+            future = pool.submit(httpx.get, f"{url}/api/agent/threads/{request['thread_id']}/wait",
+                                 headers=headers, timeout=20)
+            time.sleep(1)  # the other process's waiter cannot be seen from here
+            server.send_signal(signal.SIGTERM)
+            assert future.result().status_code == 200
+        server.wait(10)
+    finally:
+        server.kill()

@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import os
+import signal
 import threading
 from pathlib import Path
 from contextlib import asynccontextmanager, suppress
@@ -26,12 +27,42 @@ async def purge_forever(every_seconds: int = 3600):
         await asyncio.sleep(every_seconds)
 
 
+def dispatch(message_id: str):
+    deliver(message_id)
+    waits.dispatched(message_id)
+
+
+def end_waits_on_stop():
+    """An open wait would hold up a stop for minutes. The server waits for open requests before the
+    lifespan ends, so only its signal handler is early enough; other requests keep their usual grace."""
+    if threading.current_thread() is not threading.main_thread():
+        return
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        previous = signal.getsignal(sig)
+        if callable(previous):
+            def handler(number, frame, previous=previous):
+                waits.stop()
+                previous(number, frame)
+
+            signal.signal(sig, handler)
+
+
+class HideWaitLinks(logging.Filter):
+    """A wait link is its own permission, so the access log keeps only that one was used."""
+
+    def filter(self, record):
+        args = record.args
+        if isinstance(args, tuple) and len(args) > 2 and str(args[2]).startswith("/api/wait/"):
+            record.args = (*args[:2], "/api/wait/[hidden]", *args[3:])
+        return True
+
+
 async def release_forever(every_seconds: float = 0.5):
     """Send the wake-ups held for a wait that is over, including those held before a restart."""
     while True:
         try:
             for message_id in await run_in_threadpool(waits.release):
-                threading.Thread(target=deliver, args=(message_id,), daemon=True).start()
+                threading.Thread(target=dispatch, args=(message_id,), daemon=True).start()
         except Exception:  # one bad read must not end wake-ups for good
             logging.getLogger("parley").exception("Could not release held wake-ups")
         await asyncio.sleep(every_seconds)
@@ -40,6 +71,9 @@ async def release_forever(every_seconds: float = 0.5):
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     auth.check_transport()
+    waits.start()
+    end_waits_on_stop()
+    logging.getLogger("uvicorn.access").addFilter(HideWaitLinks())  # here: the server sets up logging first
     with Session(get_engine()) as s:
         auth.ensure_setup_code(s)
     tasks = [asyncio.create_task(purge_forever()), asyncio.create_task(release_forever())]

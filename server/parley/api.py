@@ -2,10 +2,10 @@ import asyncio
 import json
 import os
 import shlex
+import time
 from typing import Any, Optional
-from urllib.parse import urlsplit
 
-from fastapi import APIRouter, BackgroundTasks, Header, Request, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Header, Request, Depends, HTTPException, Response
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy import and_, or_
@@ -18,14 +18,15 @@ from .db import get_engine, get_session
 from .delivery import deliver
 from . import storage
 from .visibility import (RELEASED, SYSTEM, public_error, public_payload, thread_messages, thread_state,
-                         unread, visible)
+                         UNREAD, unread, visible)
 from .models import Agent, Attachment, Event, Message, Thread, now
 
 router = APIRouter(prefix="/api/agent", tags=["agent"])
 public = APIRouter(tags=["wait links"])  # no token: the link itself is the permission
 
 HELD_NEXT = ("Held until a person approves it; do not send it again. A rejection or a failed delivery puts a note "
-             "in your inbox and calls your webhook if you have one. Approval does not notify you: "
+             "in your inbox, returned by a wait on the thread, else sent to your webhook if you have one. "
+             "Approval does not notify you: "
              "list_threads shows it.")
 CLOSE_NEXT = "If this settles your request, mark the thread done with set_thread_status."
 WAITING_ON = ("you", "them", "approval")
@@ -38,6 +39,7 @@ LATER_NEXT = ("No reply yet. To still get it in this chat, start background_comm
               "If you cannot run one, call wait_for_reply again. When nobody waits, Parley wakes you as usual.")
 OVER_NEXT = ("No reply before this wait ended. Wait again with wait_for_reply only if the answer is still wanted "
              "in this chat; otherwise it wakes you as usual.")
+NO_STORE = {"Cache-Control": "no-store"}  # on every answer that carries or redeems a wait link
 KEEPALIVE_SECONDS = 15  # a space this often keeps a proxy from closing a quiet link
 
 
@@ -129,8 +131,7 @@ def send(body: SendIn, background: BackgroundTasks, agent: Agent = Depends(curre
 @router.get("/inbox")
 def inbox(agent: Agent = Depends(current_agent), s: Session = Depends(get_session)):
     rows = s.exec(select(Message).where(
-        Message.recipient == agent.name, Message.approval.in_(RELEASED),
-        or_(Message.state == "pending", and_(Message.sender == SYSTEM, Message.state == "failed")))
+        Message.recipient == agent.name, Message.approval.in_(RELEASED), UNREAD)
         .order_by(Message.created_at)).all()
     return [agent_msg(m, s) for m in rows]
 
@@ -246,14 +247,11 @@ async def wait_for(who: tuple[str, str, str], thread_id: str, seconds: float, go
 
 
 def with_link(result: dict, headers, scheme: str) -> dict:
-    """Turns `wait_path` into the full link and the command that waits on it. The address is the one the
-    caller just reached Parley at; the public one keeps its path prefix."""
+    """Turns `wait_path` into the full link and the command that waits on it. The address is the configured
+    public one; only a setup without it, a local trial over HTTP, gets the one the caller reached."""
     path = result.pop("wait_path", None)
     if path:
-        host = headers.get("host", "")
-        public_url = os.environ.get("PARLEY_BASE_URL", "")
-        base = public_url if urlsplit(public_url).netloc == host else (
-            f"{headers.get('x-forwarded-proto', scheme).split(',')[0].strip()}://{host}")
+        base = os.environ.get("PARLEY_BASE_URL", "") or f"{scheme}://{headers.get('host', '')}"
         url = base.rstrip("/") + path
         result["wait_url"] = url
         result["background_command"] = f"curl -sS --max-time {waits.LINK_SECONDS + 60} {shlex.quote(url)}"
@@ -261,7 +259,7 @@ def with_link(result: dict, headers, scheme: str) -> dict:
 
 
 @router.get("/threads/{thread_id}/wait")
-async def wait_thread(thread_id: str, request: Request, timeout: int = waits.MAX_SECONDS,
+async def wait_thread(thread_id: str, request: Request, response: Response, timeout: int = waits.MAX_SECONDS,
                       authorization: str = Header(default="")):
     """Long poll: answers when a message for the caller is in the thread, or after `timeout` seconds."""
     def check():  # its own session, closed before the wait: waits must not use up the database pool
@@ -271,6 +269,7 @@ async def wait_thread(thread_id: str, request: Request, timeout: int = waits.MAX
             return agent.id, agent.name, agent.token_hash
 
     who = await run_in_threadpool(check)
+    response.headers.update(NO_STORE)
     out = await wait_for(who, thread_id, timeout, request.is_disconnected)
     return with_link(out, request.headers, request.url.scheme)
 
@@ -279,12 +278,13 @@ async def wait_thread(thread_id: str, request: Request, timeout: int = waits.MAX
 async def wait_link(link: str):
     opened = await run_in_threadpool(waits.open_link, link)
     if not opened:
-        raise HTTPException(404, "Unknown or expired link")
-    agent, thread_id, left = opened
+        raise HTTPException(404, "Unknown or expired link", headers=NO_STORE)
+    agent, thread_id, expires = opened
 
     async def body():
         waiter = asyncio.create_task(
-            waits.wait(agent.id, agent.name, agent.token_hash, thread_id, left, agent_msg))
+            waits.wait(agent.id, agent.name, agent.token_hash, thread_id, expires - time.time(), agent_msg,
+                       expires=expires))
         try:
             while not (await asyncio.wait({waiter}, timeout=KEEPALIVE_SECONDS))[0]:
                 yield b" "
@@ -294,7 +294,7 @@ async def wait_link(link: str):
         finally:
             waiter.cancel()  # the reader hung up: the wait is lost
 
-    return StreamingResponse(body(), media_type="application/json", headers={"X-Accel-Buffering": "no"})
+    return StreamingResponse(body(), media_type="application/json", headers={"X-Accel-Buffering": "no", **NO_STORE})
 
 
 @router.post("/attachments", status_code=201)

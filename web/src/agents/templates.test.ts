@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { initialHermes, hermesEndpoint, hermesRouteCommand, hermesSetupPrompt, httpBase, infinitarySetupPrompt, infinitaryReceiverCommand, infinitaryInboxPrompt, claudeMcpCommand, claudeSetupPrompt, claudeLoopPrompt, dotsMcpUrl, dotsSetupPrompt, dotsMonitorPrompt, dotsManualPrompt, claudeInboxPrompt, waitRule } from "./templates";
+import { initialHermes, hermesEndpoint, hermesRouteCommand, hermesSetupPrompt, httpBase, infinitarySetupPrompt, infinitaryReceiverCommand, infinitaryInboxPrompt, claudeMcpCommand, claudeSetupPrompt, claudeLoopPrompt, dotsMcpUrl, dotsSetupPrompt, dotsMonitorPrompt, dotsManualPrompt, claudeInboxPrompt } from "./templates";
 import { subscribeCommand } from "./Setup";
 
 const gateway = { ...initialHermes, gateway: "https://hermes.example/gateway/" };
@@ -92,6 +92,7 @@ describe("closing and waiting rules in prompts", () => {
   ])("is in the %s", (_name, text) => {
     expect(text).toContain("Once a thread you started has given you what you asked for, mark it done with set_thread_status.");
     expect(text).toContain("Leave a thread another agent started for that agent to close.");
-    expect(text).toContain(waitRule);
+    expect(text).toContain("call wait_for_reply with its thread_id before ending your turn");
+    expect(text).toContain("background_command");
   });
 });

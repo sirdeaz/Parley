@@ -1,8 +1,8 @@
 """Waiting on a thread: a reply reaches the chat that asked, so nothing else wakes that agent for it.
 
-Who is waiting lives in memory. A wake-up held back for it is a row (`HeldWake`), so a lost wait, a
-dropped connection and a restart of Parley included, still ends in the usual wake-up. All of this
-assumes one server process.
+Who is waiting lives in memory. A wake-up owed to a message a wait has or may take is a row
+(`HeldWake`) that stays until the wake-up has gone out, so a lost wait, a dropped connection and a
+restart of Parley included, still ends in the usual one. All of this assumes one server process.
 """
 import asyncio
 import hashlib
@@ -13,13 +13,14 @@ import time
 from collections import Counter
 from contextlib import contextmanager
 
+from sqlalchemy import update
 from sqlalchemy.dialects.sqlite import insert
 from sqlmodel import Session, select
 from starlette.concurrency import run_in_threadpool
 
 from .db import get_engine
 from .models import Agent, Event, HeldWake, Message, Thread, now
-from .visibility import RELEASED, unread
+from .visibility import RELEASED, UNREAD, unread
 
 MAX_SECONDS = 280  # one call: under the 300 s that agents commonly allow a tool
 LINK_SECONDS = 3600
@@ -28,6 +29,8 @@ POLL_SECONDS = 0.3
 _lock = threading.Lock()
 _waiting: Counter = Counter()  # (agent name, thread id) -> open waits
 _link_grace: dict = {}  # (agent name, thread id) -> until when the offered link may still be picked up
+_dispatching: set = set()  # message ids `release` handed out whose dispatch has not finished
+_stopping = threading.Event()  # Parley is shutting down: open waits end now
 
 
 def link_grace() -> float:
@@ -65,48 +68,77 @@ def hold(s: Session, m: Message) -> bool:
         s.exec(insert(HeldWake).values(message_id=m.id, until=0).on_conflict_do_nothing())
         s.commit()
         return True
-    if held:
-        s.delete(held)
-        s.commit()
     return False
 
 
+def discharge(s: Session, m: Message) -> None:
+    """For delivery, once a wake-up has gone out or never will: nothing is owed. The caller commits."""
+    held = s.get(HeldWake, m.id)
+    if held:
+        s.delete(held)
+
+
 def _answered(s: Session, m: Message) -> bool:
-    """An agent that got a message and acted on it has it, acknowledged or not."""
+    """An agent that got a message and acted on it has it, acknowledged or not: it answered the message,
+    or closed the thread after the handover. A thread closed before says nothing about a later notice."""
     if s.exec(select(Message.id).where(Message.parent_id == m.id, Message.sender == m.recipient)).first():
         return True
-    return s.get(Thread, m.thread_id).status == "done"
+    return bool(m.delivered_at and s.exec(select(Event.id).where(
+        Event.kind == "thread.status", Event.actor == m.recipient, Event.thread_id == m.thread_id,
+        Event.at >= m.delivered_at)).first())
 
 
 def release() -> list[str]:
-    """Message ids whose held wake-up is now due. Rows nothing will ever need again are dropped."""
+    """Message ids whose held wake-up is now due, to pass to `deliver` and then `dispatched`. Their rows
+    stay until delivery discharges them, so a restart in between sends them again."""
     due = []
     with Session(get_engine()) as s:
         for held in s.exec(select(HeldWake)).all():
             m = s.get(Message, held.message_id)
             if not m or not unread(m) or (held.until and _answered(s, m)):
                 s.delete(held)
-            elif not waiting(m.recipient, m.thread_id) and held.until <= time.time():
-                s.delete(held)
+            elif (m.id not in _dispatching and held.until <= time.time()
+                  and not waiting(m.recipient, m.thread_id)):
                 due.append(m.id)
         s.commit()
+    _dispatching.update(due)
     return due
 
 
+def dispatched(message_id: str) -> None:
+    """A released message whose dispatch ended. One that raised is not reported, so it is not retried
+    in a loop; its row sends it after a restart."""
+    _dispatching.discard(message_id)
+
+
+def start() -> None:
+    _stopping.clear()
+    _dispatching.clear()
+
+
+def stop() -> None:
+    _stopping.set()
+
+
 def _take(agent_id: str, token_hash: str, thread_id: str, present) -> list[dict] | None:
-    """The unread messages to the caller in the thread, noted as handed over. None: its token is gone."""
+    """The unread messages to the caller in the thread, noted as handed over. None: its token is gone.
+
+    A message not yet delivered now owes a wake-up unless the agent acknowledges it in time. One whose
+    wake-up already went out owes no second one."""
     with Session(get_engine()) as s:
         agent = s.get(Agent, agent_id)
         if not agent or agent.revoked or agent.token_hash != token_hash:
             return None
         rows = s.exec(select(Message).where(
-            Message.thread_id == thread_id, Message.recipient == agent.name, Message.approval.in_(RELEASED))
+            Message.thread_id == thread_id, Message.recipient == agent.name, Message.approval.in_(RELEASED), UNREAD)
             .order_by(Message.created_at)).all()
-        rows = [m for m in rows if unread(m)]
         for m in rows:
-            row = insert(HeldWake).values(message_id=m.id, until=time.time() + ack_grace())
-            s.exec(row.on_conflict_do_update(index_elements=["message_id"], set_={"until": row.excluded.until}))
-            if m.delivered_at is None:
+            until = time.time() + ack_grace()
+            if m.delivered_at is not None:
+                s.exec(update(HeldWake).where(HeldWake.message_id == m.id).values(until=until))
+            else:
+                row = insert(HeldWake).values(message_id=m.id, until=until)
+                s.exec(row.on_conflict_do_update(index_elements=["message_id"], set_={"until": until}))
                 m.delivered_at, m.last_error = now(), None
                 s.add(Event(kind="delivery.waited", actor=agent.name, thread_id=thread_id, message_id=m.id))
         s.commit()
@@ -114,8 +146,9 @@ def _take(agent_id: str, token_hash: str, thread_id: str, present) -> list[dict]
 
 
 async def wait(agent_id: str, agent: str, token_hash: str, thread_id: str, seconds: float, present, gone=None,
-               offers_link: bool = False) -> list[dict] | None:
-    """Messages for the caller as soon as there are any; [] after `seconds`; None if the caller is gone.
+               offers_link: bool = False, expires: float | None = None) -> list[dict] | None:
+    """Messages for the caller as soon as there are any; [] after `seconds` or when Parley stops; None if
+    the caller is gone. Nothing is handed over from `expires` (unix seconds) on.
 
     `gone` is an async check that the caller stopped listening. With `offers_link`, an empty answer
     keeps holding wake-ups briefly, so a reply landing before the link is used starts nothing else."""
@@ -124,6 +157,8 @@ async def wait(agent_id: str, agent: str, token_hash: str, thread_id: str, secon
         while True:
             if gone and await gone():
                 return None
+            if _stopping.is_set() or (expires and time.time() >= expires):
+                return []
             out = await run_in_threadpool(_take, agent_id, token_hash, thread_id, present)
             if out is None or out:
                 return out
@@ -148,17 +183,16 @@ def make_link(agent_id: str, token_hash: str, thread_id: str) -> str:
     return f"/api/wait/{agent_id}.{thread_id}.{expires}.{_sign(token_hash, agent_id, thread_id, expires)}"
 
 
-def open_link(link: str) -> tuple[Agent, str, float] | None:
-    """(agent, thread id, seconds left) for a genuine, unexpired link of an agent still allowed in."""
+def open_link(link: str) -> tuple[Agent, str, int] | None:
+    """(agent, thread id, expiry in unix seconds) for a genuine, unexpired link of an agent still allowed in."""
     try:
         agent_id, thread_id, expires, signature = link.split(".")
         expires = int(expires)
     except ValueError:
         return None
-    left = expires - time.time()
     with Session(get_engine()) as s:
         agent = s.get(Agent, agent_id)
-    if left <= 0 or not agent or agent.revoked or not hmac.compare_digest(
+    if expires <= time.time() or not agent or agent.revoked or not hmac.compare_digest(
             signature.encode(), _sign(agent.token_hash, agent_id, thread_id, expires).encode()):
         return None
-    return agent, thread_id, left
+    return agent, thread_id, expires

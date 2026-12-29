@@ -6,7 +6,6 @@ anyone: waking is the webhook's job.
 import os
 from pathlib import Path
 
-import anyio
 import httpx
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -54,9 +53,10 @@ class Broker:
         return self._json(self.http.post(f"/api/agent/threads/{thread_id}/status", json={"status": status}))
 
     async def wait(self, thread_id, timeout_seconds):
-        r = await anyio.to_thread.run_sync(lambda: self.http.get(
-            f"/api/agent/threads/{thread_id}/wait", params={"timeout": timeout_seconds},
-            timeout=timeout_seconds + 30), abandon_on_cancel=True)
+        # Its own async client: cancelling the call then closes the request, so Parley stops holding wake-ups.
+        async with httpx.AsyncClient(base_url=self.http.base_url, headers=self.http.headers) as http:
+            r = await http.get(f"/api/agent/threads/{thread_id}/wait", params={"timeout": timeout_seconds},
+                               timeout=timeout_seconds + 30)
         return self._json(r)
 
     def upload(self, path: str):
@@ -125,8 +125,9 @@ def build(broker, files: bool = True) -> MCPServer:
         """Wait, in this same chat, for the next message addressed to you in a thread: an answer, or Parley's
         note that your request was rejected or could not be delivered. Call it right after send_message
         instead of ending your turn: an answer that arrives while you wait is returned here and starts no
-        new chat. Returns within 280 seconds. With no message yet, the result has a background_command:
-        run it in the background so that this chat is told when it finishes."""
+        new chat. Returns within 280 seconds; pass a shorter timeout_seconds if your tool calls time out sooner.
+        With no message yet, the result has a background_command: run it in the background if that tells this
+        chat when it finishes, else call wait_for_reply again."""
         return await broker.wait(thread_id, timeout_seconds)
 
     @mcp.tool()

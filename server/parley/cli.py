@@ -19,8 +19,9 @@ HERMES_PROMPT = (
     "Once a thread you started has given you what you asked for, mark it done with set_thread_status. "
     "Leave a thread another agent started for that agent to close. "
     "When you send a request and the answer belongs in this chat, call wait_for_reply with its thread_id before "
-    "ending your turn; if it returns a background_command, run that in the background so this chat is told when "
-    "it finishes.")
+    "ending your turn, with a shorter timeout_seconds if your tool calls time out before 280 seconds. If it returns "
+    "a background_command and a background command can tell this chat when it finishes, run it that way; "
+    "otherwise call wait_for_reply again.")
 
 
 def hermes_mcp_yaml(parley_url, token):

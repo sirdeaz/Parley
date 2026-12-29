@@ -66,16 +66,27 @@ def deliver(message_id: str, client: httpx.Client | None = None) -> None:
         with Session(get_engine()) as s:
             m = s.get(Message, message_id)
             agent = s.exec(select(Agent).where(Agent.name == m.recipient)).first()
-            if m.state != "pending" or waits.hold(s, m):
+            if m.state != "pending":
+                waits.discharge(s, m)
+                s.commit()
                 return
+            if waits.hold(s, m):
+                return
+            sent = False
             if agent and not agent.revoked:
-                dots.notify(agent.id, m, retries(s), backoff)
-            if not agent or not agent.webhook_url:
-                return  # pull-only agent: it reads its inbox
+                sent = dots.notify(agent.id, m, retries(s), backoff, hold=lambda: waits.hold(s, m))
+            if sent is None:  # a wait began before the events went out
+                return
+            if not agent or not agent.webhook_url:  # no webhook: it reads its inbox
+                if sent:
+                    m.delivered_at = now()
+                waits.discharge(s, m)
+                s.commit()
+                return
             body = json.dumps(_payload(m)).encode()
             n_retries = retries(s)
             for attempt in range(1, n_retries + 2):
-                if attempt > 1 and waits.hold(s, m):  # a wait that began between retries takes over
+                if waits.hold(s, m):  # a wait that began meanwhile takes over
                     return
                 ts = str(int(time.time()))
                 try:
@@ -83,6 +94,7 @@ def deliver(message_id: str, client: httpx.Client | None = None) -> None:
                     r.raise_for_status()
                     m.attempts, m.last_error, m.delivered_at = attempt, None, now()
                     _log(s, "delivery.ok", m, attempt=attempt)
+                    waits.discharge(s, m)
                     s.commit()
                     return
                 except httpx.HTTPError as e:
@@ -92,6 +104,8 @@ def deliver(message_id: str, client: httpx.Client | None = None) -> None:
                     if attempt <= n_retries:
                         time.sleep(backoff(attempt))
             if m.sender == SYSTEM_SENDER:  # a note about an undelivered note would never end
+                waits.discharge(s, m)
+                s.commit()
                 s.refresh(m)
                 if m.state == "pending":  # not read from the inbox while we were retrying
                     m.state = "failed"
@@ -99,6 +113,7 @@ def deliver(message_id: str, client: httpx.Client | None = None) -> None:
                     s.commit()
                 return
             m.state = "failed"
+            waits.discharge(s, m)
             _log(s, "delivery.failed", m, attempts=m.attempts)
             fail = Message(thread_id=m.thread_id, parent_id=m.id, sender=SYSTEM_SENDER, recipient=m.sender,
                            intent="delivery.failed",

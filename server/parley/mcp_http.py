@@ -23,9 +23,18 @@ from .db import get_engine
 from .mcp_server import build
 from .models import Agent
 
-CALLER: contextvars.ContextVar[str] = contextvars.ContextVar("parley_mcp_caller")
+# (agent id, token hash) as the request presented them: replacing the token ends what is still running.
+CALLER: contextvars.ContextVar[tuple] = contextvars.ContextVar("parley_mcp_caller")
 # The HTTP request a tool call arrived on: (its headers, its scheme, set when the client hangs up).
 REQUEST: contextvars.ContextVar[tuple] = contextvars.ContextVar("parley_mcp_request")
+
+
+def caller(s: Session) -> Agent:
+    agent_id, token_hash = CALLER.get()
+    agent = s.get(Agent, agent_id)
+    if not agent or agent.revoked or agent.token_hash != token_hash:
+        raise ToolError("Parley says 401: Invalid agent token")
+    return agent
 
 
 class Direct:
@@ -34,9 +43,7 @@ class Direct:
     def _call(self, fn, *args):
         background = BackgroundTasks()
         with Session(get_engine()) as s:
-            agent = s.exec(select(Agent).where(Agent.name == CALLER.get(), Agent.revoked == False)).first()  # noqa: E712
-            if not agent:
-                raise ToolError("Parley says 401: Invalid agent token")
+            agent = caller(s)
             try:
                 out = fn(*args, agent=agent, s=s, **({"background": background} if fn is api.send else {}))
             except HTTPException as e:
@@ -69,9 +76,7 @@ class Direct:
 
         def check():
             with Session(get_engine()) as s:
-                agent = s.exec(select(Agent).where(Agent.name == CALLER.get(), Agent.revoked == False)).first()  # noqa: E712
-                if not agent:
-                    raise ToolError("Parley says 401: Invalid agent token")
+                agent = caller(s)
                 try:
                     api.check_thread(agent, thread_id, s)
                 except HTTPException as e:
@@ -114,19 +119,19 @@ class Gate:
             return await self.inner(scope, receive, send)
         auth = dict(scope["headers"]).get(b"authorization", b"").decode()
         scheme, _, token = auth.partition(" ")
-        name = agent_id = None
+        agent_id = token_hash = None
         if scheme.lower() == "bearer" and token:
             with Session(get_engine()) as s:
                 a = s.exec(select(Agent).where(Agent.token_hash == hash_token(token))).first()
                 if a and not a.revoked:
-                    name, agent_id = a.name, a.id
-        if not name:
+                    agent_id, token_hash = a.id, a.token_hash
+        if not agent_id:
             body = json.dumps({"detail": "Missing or invalid agent token"}).encode()
             await send({"type": "http.response.start", "status": 401, "headers": [
                 (b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())]})
             return await send({"type": "http.response.body", "body": body})
         await run_in_threadpool(mark_seen, agent_id)  # it can wait on the database lock
-        CALLER.set(name)
+        CALLER.set((agent_id, token_hash))
         if scope["method"] != "POST":
             return await self.inner(scope, receive, send)
 
@@ -163,7 +168,9 @@ class Gate:
             gone.set()
 
         if method not in ("initialize", "server/discover"):
-            outgoing = send
+            params = packet.get("params") if isinstance(packet, dict) else None
+            waited = isinstance(params, dict) and params.get("name") == "wait_for_reply"
+            outgoing = uncached(send) if waited else send
         else:
             outgoing = advertising(send)
         watcher = asyncio.create_task(watch())
@@ -171,6 +178,16 @@ class Gate:
             await self.inner(scope, replay, outgoing)
         finally:
             watcher.cancel()
+
+
+def uncached(send):
+    """A wait_for_reply answer can carry a wait link."""
+    async def forward(message):
+        if message["type"] == "http.response.start":
+            message = {**message, "headers": [*message["headers"], (b"cache-control", b"no-store")]}
+        await send(message)
+
+    return forward
 
 
 def advertising(send):

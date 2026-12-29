@@ -3,7 +3,7 @@ import { api, ApiError, type Agent } from "../api";
 import { Icon } from "../icons";
 import { Alert, Button, CopyFailed, Field, Note, Secret, useCopy } from "../ui";
 import { TemplatePicker } from "./TemplatePicker";
-import { templates, initialHermes, hermesEndpoint, hermesRouteCommand, hermesSetupPrompt, httpBase, infinitaryInboxPrompt, infinitaryReceiverCommand, infinitaryNoteCommand, infinitarySetupPrompt, claudeMcpCommand, claudeSetupPrompt, claudeInboxPrompt, claudeLoopPrompt, dotsMcpUrl, dotsSetupPrompt, dotsMonitorPrompt, dotsManualPrompt, closeRule, waitRule, replyCheckPrompt,
+import { templates, initialHermes, hermesEndpoint, hermesRouteCommand, hermesSetupPrompt, httpBase, infinitaryInboxPrompt, infinitaryReceiverCommand, infinitaryNoteCommand, infinitarySetupPrompt, claudeMcpCommand, claudeSetupPrompt, claudeInboxPrompt, claudeLoopPrompt, dotsMcpUrl, dotsSetupPrompt, dotsMonitorPrompt, dotsManualPrompt, closeRule, waitRule, httpWaitRule, replyCheckPrompt,
   type TemplateId, type HermesInputs, type HermesTopology, type ConnectionChoices } from "./templates";
 
 export type Creds = { token: string; webhook_secret: string };
@@ -324,6 +324,10 @@ export function Setup({ agent, creds, owner, isNew, initialTemplate = "manual", 
             <Snippet label="HTTP API calls" text={`POST ${parleyUrl}/api/agent/messages\nGET  ${parleyUrl}/api/agent/inbox\nAuthorization: Bearer ${token}`} />
           </>
         )}
+        {(!guided || advanced) && <>
+          <div className="pl-cap">Add this to the agent's instructions, so an answer comes back to the chat that asked.</div>
+          <Snippet label="waiting rule" text={tools === "api" ? httpWaitRule(parleyUrl) : waitRule} />
+        </>}
         {(!guided || advanced) && <Examples>
           <div className="pl-cap">Hermes: add to <span className="font-mono">config.yaml</span>, then restart its gateway.</div>
           <Snippet label="Hermes tools config" text={mcpYaml(parleyUrl, token)} />
@@ -462,7 +466,7 @@ export function Setup({ agent, creds, owner, isNew, initialTemplate = "manual", 
         {isHermes && <>
           <div className="pl-cap">Last, check that a reply lands in the chat that asked. Send this in a Hermes chat:</div>
           <Snippet label="Hermes reply check" text={replyCheckPrompt} />
-          <Note>The answer must appear in that chat, and no new chat may open. Connected before Parley had <code>wait_for_reply</code>? Restart Hermes (its gateway), give it a minute and start a new chat: in a test with Hermes 1.1.2, reloading MCP alone did not add the tool.</Note>
+          <Note>The answer must appear in that chat, and no new chat may open. Connected before Parley had <code>wait_for_reply</code>? Have Hermes (its gateway) restarted, give it a minute and start a new chat: in a test with Hermes 1.1.2, reloading MCP alone did not add the tool.</Note>
         </>}
       </Step>
 
