@@ -11,12 +11,15 @@ from sqlmodel import Session, func, select
 
 from .auth_models import AuthEvent, OneTimeToken, SetupCode, User, UserSession, utcnow
 from .db import get_session
+from .models import new_id
 
 log = logging.getLogger("parley")
 ph = PasswordHasher()
 COOKIE = "parley_session"
 MIN_PASSWORD = 12
 MISS_LIMIT = 5
+REMEMBER = timedelta(days=30)  # the sign-in screen's help text names this number
+REMEMBERED = "rem"  # session id prefix: marks no idle limit without a new column
 
 
 def sliding_window() -> timedelta:
@@ -94,14 +97,18 @@ def record(s: Session, kind: str, email: str | None, ip: str | None) -> None:
 
 # ---- sessions --------------------------------------------------------------
 
-def start_session(s: Session, user: User, response: Response) -> None:
+def start_session(s: Session, user: User, response: Response, remember: bool = False) -> None:
     token = secrets.token_urlsafe(32)
     t = utcnow()
-    s.add(UserSession(user_id=user.id, token_hash=sha(token), expires_at=t + sliding_window(),
-                      absolute_expires_at=t + absolute_cap()))
+    life = REMEMBER if remember else absolute_cap()
+    row = UserSession(user_id=user.id, token_hash=sha(token), expires_at=t + (life if remember else sliding_window()),
+                      absolute_expires_at=t + life)
+    if remember:
+        row.id = new_id(REMEMBERED)
+    s.add(row)
     s.commit()
     response.set_cookie(COOKIE, token, httponly=True, secure=not insecure_http(), samesite="lax",
-                        max_age=int(absolute_cap().total_seconds()), path="/")
+                        max_age=int(life.total_seconds()), path="/")
 
 
 def end_sessions(s: Session, user_id: str, except_id: str | None = None) -> int:
@@ -129,7 +136,8 @@ def current_session(request: Request, s: Session = Depends(get_session)) -> User
             s.delete(row)
             s.commit()
         raise HTTPException(401, "Not signed in")
-    row.expires_at = min(t + sliding_window(), row.absolute_expires_at)
+    if not row.id.startswith(f"{REMEMBERED}_"):
+        row.expires_at = min(t + sliding_window(), row.absolute_expires_at)
     s.commit()
     return row
 

@@ -58,6 +58,7 @@ def setup(body: SetupIn, response: Response, request: Request, s: Session = Depe
 class LoginIn(BaseModel):
     email: str
     password: str
+    remember: bool = False
 
 
 @router.post("/auth/login", dependencies=write)
@@ -79,7 +80,7 @@ def login(body: LoginIn, response: Response, request: Request, s: Session = Depe
             raise HTTPException(429, "Too many attempts. Try again later.", headers={"Retry-After": str(left)})
         raise HTTPException(401, GENERIC)
     auth.record(s, "login.ok", email, ip)
-    auth.start_session(s, user, response)
+    auth.start_session(s, user, response, remember=body.remember)
     return user_out(user)
 
 
