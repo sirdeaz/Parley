@@ -95,11 +95,16 @@ HTMX was rejected for the dashboard: earlier responsiveness and full-page-reload
 
 ## 5. Dashboard (v1 scope)
 
+Parley is for people with and without a technical background. Every screen says in everyday words what is happening and what you do next. Settings, commands and technical words stay behind a labelled fold. When you have to do something, the screen gives you the button or the exact words.
+
 Responsive on desktop and phone (phone layout is the harder one, design it first):
 - Sign in, first-run setup, and Settings > Account (change password) and Users (owner only)
 - Thread list and thread view (messages, branches, status, attachments)
 - Approval queue (approve or reject, see what is being asked)
-- Agents (register, create or revoke tokens, set webhook address, baseline mode and per-type overrides)
+- Agents (add, block or delete, replace the access key, choose how an agent hears of new messages, baseline mode and per-type overrides)
+  - App templates show only while an agent is being set up: when adding it, and on **Finish setting up** until it first reaches Parley. The server records that first call and keeps it when the key is replaced.
+  - A set-up agent has a **Connection** tab without templates: what Parley itself holds, the same for every app.
+  - Deleting an agent (owner only) removes it, its key and its approval rules, keeps its messages and frees its name.
 - Delivery status and failures
 - Settings (retention, retry count)
 

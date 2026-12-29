@@ -2,21 +2,22 @@
 import json
 import re
 import time
+from datetime import timezone
 
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
-from sqlmodel import Session, select
+from sqlmodel import Session, func, select
 from sqlalchemy.orm import object_session
 
 from . import auth, storage
-from .agents import ReservedName, create_agent, replace_token
+from .agents import ReservedName, create_agent, delete_agent, replace_token
 from .api import msg_out, subject
 from .auth_models import User
 from .db import get_session
 from .delivery import SYSTEM_SENDER, deliver, signed_headers
-from .models import Agent, Attachment, Event, LastSeen, Message, Thread, now
+from .models import Agent, Attachment, Event, FirstContact, LastSeen, Message, Thread, now
 
 router = APIRouter(prefix="/api/ui", tags=["dashboard"])
 write = [Depends(auth.csrf)]
@@ -128,17 +129,35 @@ def retry(message_id: str, background: BackgroundTasks, _: User = Depends(auth.c
 NAME = re.compile(r"^[a-z][a-z0-9_-]{1,31}$")
 
 
+def last_delivery(s: Session, a: Agent) -> dict | None:
+    """How the newest webhook attempt to this agent's address went, from the event log, so it goes with
+    retention."""
+    moved = s.exec(select(func.max(Event.id)).where(Event.kind == "agent.address", Event.actor == a.id)).one()
+    row = s.exec(select(Event).join(Message, Message.id == Event.message_id)
+                 .where(Event.kind.in_(["delivery.ok", "delivery.error"]), Message.recipient == a.name,
+                        Event.at >= a.created_at,  # an earlier agent of this name had its own address
+                        Event.id > (moved or 0))
+                 .order_by(Event.id.desc())).first()
+    if not row:
+        return None
+    at = row.at.replace(tzinfo=timezone.utc)  # SQLite drops the zone
+    return {"ok": row.kind == "delivery.ok", "error": json.loads(row.data_json).get("error"),
+            "seconds_ago": max(0, int((now() - at).total_seconds()))}
+
+
 def agent_view(a: Agent) -> dict:
-    seen = object_session(a).get(LastSeen, a.id)
+    s = object_session(a)
+    seen = s.get(LastSeen, a.id)
     return {"name": a.name, "webhook_url": a.webhook_url, "revoked": a.revoked,
             "approval_mode": a.approval_mode, "approval_rules": a.approval_rules,
-            "last_seen_seconds": None if seen is None else max(0, int(time.time() - seen.at))}
+            "last_seen_seconds": None if seen is None else max(0, int(time.time() - seen.at)),
+            "set_up": s.get(FirstContact, a.id) is not None, "last_delivery": last_delivery(s, a)}
 
 
 def clean_url(url: str | None) -> str | None:
     url = (url or "").strip() or None
     if url and not re.match(r"^https?://[^\s]+$", url):
-        raise HTTPException(422, "Webhook address must start with http:// or https://")
+        raise HTTPException(422, "The address must start with http:// or https://")
     return url
 
 
@@ -174,7 +193,10 @@ class WebhookIn(BaseModel):
 @router.put("/agents/{name}/webhook", dependencies=write)
 def set_webhook(name: str, body: WebhookIn, _: User = Depends(auth.owner_only), s: Session = Depends(get_session)):
     a = _agent(s, name)
-    a.webhook_url = clean_url(body.webhook_url)
+    url = clean_url(body.webhook_url)
+    if url != a.webhook_url:  # what failed or arrived before says nothing about the new address
+        s.add(Event(kind="agent.address", actor=a.id, data_json="{}"))
+    a.webhook_url = url
     s.commit()
     return agent_view(a)
 
@@ -196,19 +218,27 @@ def revoke(name: str, _: User = Depends(auth.owner_only), s: Session = Depends(g
     return agent_view(a)
 
 
+@router.delete("/agents/{name}", dependencies=write)
+def remove(name: str, _: User = Depends(auth.owner_only), s: Session = Depends(get_session)):
+    delete_agent(s, _agent(s, name))
+    s.commit()
+    return {"deleted": name}
+
+
 @router.get("/agents/{name}/secret")
 def webhook_secret(name: str, _: User = Depends(auth.owner_only), s: Session = Depends(get_session)):
     """The signing secret the receiver needs to verify webhooks."""
     return {"webhook_secret": _agent(s, name).webhook_secret}
 
 
+# Read by people who may not know what a port or a signature is; the raw error is shown apart, folded.
 HINTS = {
-    "refused": "Nothing is listening at that address. Check the host and port, that the port is published, and that Parley can reach that machine.",
-    "timeout": "No answer in time. A firewall or the wrong address is the usual cause.",
-    "401": "The agent rejected the signature. The signing secret in the agent's webhook route must be this agent's secret.",
-    "403": "The agent rejected the signature. The signing secret in the agent's webhook route must be this agent's secret.",
-    "404": "No route at that path, or the signature was rejected: some agents, Hermes among them, answer 404 to both. "
-           "Check the path in the address and the signing secret.",
+    "refused": "Nothing answers at that address. Check that the agent's app is running, then check the address.",
+    "timeout": "The agent did not answer in time. Check that it is running and that the address is right.",
+    "401": "The agent refused the notice: its security code does not match. Set the security code up again.",
+    "403": "The agent refused the notice: its security code does not match. Set the security code up again.",
+    # some agents, Hermes among them, answer 404 to a wrong signature too
+    "404": "Nothing at that address takes the notice. Check the address and the security code.",
 }
 
 
@@ -217,7 +247,7 @@ def test_webhook(name: str, _: User = Depends(auth.owner_only), s: Session = Dep
     """Send one signed ping to the agent's webhook now and say plainly what happened."""
     a = _agent(s, name)
     if not a.webhook_url:
-        raise HTTPException(422, "Set a webhook address first (agents without one read their inbox instead).")
+        raise HTTPException(422, "Enter the agent's address first.")
     body = json.dumps({"id": "msg_test", "thread_id": "thr_test", "parent_id": None, "from": "parley", "to": a.name,
                        "intent": "parley.test", "payload": {"note": "Test call from Parley. Nothing to do."}}).encode()
     try:

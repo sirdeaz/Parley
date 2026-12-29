@@ -7,9 +7,10 @@ from outside, never as the captain's words.
 
 ## 1. Receiver
 
-Create the agent in the dashboard (Agents) and copy its `pty_` token and `whsec_` secret. Set its
-webhook address to where the receiver listens, for example `http://127.0.0.1:9000/` when Parley and
-Infinitary share a machine.
+Add the agent in the dashboard (Agents), pick **Infinitary** and copy its access key (the `pty_`
+token). Choose **Right away**, give the address where the receiver listens, for example
+`http://127.0.0.1:9000/` when Parley and Infinitary share a machine, and copy the security code
+(the `whsec_` secret).
 
 ```
 PARLEY_WEBHOOK_SECRET=whsec_... parley-infinitary-receiver

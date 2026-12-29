@@ -89,12 +89,13 @@ def deliver(message_id: str, client: httpx.Client | None = None) -> None:
                 inbox_only()
                 return
             body = json.dumps(_payload(m)).encode()
+            agent_id = agent.id
             n_retries = retries(s)
             for attempt in range(1, n_retries + 2):
                 if waits.hold(s, m, took):
                     return
-                s.refresh(agent)  # access or the webhook may have gone while the wake-up was held or retrying
-                if agent.revoked or not agent.webhook_url:
+                agent = s.exec(select(Agent).where(Agent.id == agent_id).execution_options(populate_existing=True)).first()
+                if not agent or agent.revoked or not agent.webhook_url:  # gone while the wake-up was held or retrying
                     inbox_only()
                     return
                 ts = str(int(time.time()))

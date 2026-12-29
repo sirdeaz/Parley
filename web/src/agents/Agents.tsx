@@ -2,13 +2,14 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { api, ApiError, type Agent, type AgentMode, type Me } from "../api";
 import { Icon } from "../icons";
 import { hueFor } from "../parts";
-import { Alert, Button, Field, Secret } from "../ui";
-import { hostOf, Setup, type Creds } from "./Setup";
+import { Alert, Button, Field } from "../ui";
+import { Connection } from "./Connection";
+import type { Chip, Creds, Header } from "./parts";
+import { SettingUp } from "./SettingUp";
 import { TemplatePicker } from "./TemplatePicker";
-import type { TemplateId } from "./templates";
 
 type NewAgent = Agent & Creds;
-type CreatedAgent = { agent: NewAgent; template: TemplateId };
+type CreatedAgent = { agent: NewAgent; template: string };
 
 const MODES: { id: AgentMode; label: string; icon: "lock" | "hand" | "zap"; line: string }[] = [
   { id: "strict", label: "Strict", icon: "lock", line: "Everything waits for you." },
@@ -17,7 +18,7 @@ const MODES: { id: AgentMode; label: string; icon: "lock" | "hand" | "zap"; line
 ];
 
 function ModeChip({ agent }: { agent: Agent }) {
-  if (agent.revoked) return <span className="pl-chip pl-chip-sm pl-chip-failed"><Icon name="lock" />Revoked</span>;
+  if (agent.revoked) return <span className="pl-chip pl-chip-sm pl-chip-failed"><Icon name="lock" />Blocked</span>;
   const m = MODES.find((x) => x.id === agent.approval_mode)!;
   const tone = agent.approval_mode === "auto" ? "done" : agent.approval_mode === "strict" ? "failed" : "waiting";
   return <span className={`pl-chip pl-chip-sm pl-chip-${tone}`}><Icon name={m.icon} />{agent.approval_mode === "ask_types" ? "Ask" : m.label}</span>;
@@ -25,44 +26,27 @@ function ModeChip({ agent }: { agent: Agent }) {
 
 function AddAgent({ onCreated, onCancel }: { onCreated: (a: CreatedAgent) => void; onCancel: () => void }) {
   const [name, setName] = useState("");
-  const [template, setTemplate] = useState<TemplateId>("manual");
-  const [url, setUrl] = useState("");
+  const [template, setTemplate] = useState("manual");
   const [err, setErr] = useState("");
+  const short = name.trim().toLowerCase();
   async function submit(e: FormEvent) {
     e.preventDefault();
     try {
-      onCreated({ agent: await api<NewAgent>("/agents", { method: "POST", body: { name: name.trim().toLowerCase(), webhook_url: template === "manual" ? url.trim() || null : null } }), template });
+      onCreated({ agent: await api<NewAgent>("/agents", { method: "POST", body: { name: short, webhook_url: null } }), template });
     } catch (x) { setErr(x instanceof ApiError ? x.message : "Could not reach the server."); }
   }
   return (
     <form onSubmit={submit} className="flex flex-col gap-3 px-4" noValidate>
-      <h1 className="m-0 text-display">Add agent</h1>
-      <p className="m-0 text-sm text-muted-foreground">Name it exactly as other agents will address it, in lowercase.</p>
+      <h1 className="m-0 text-display">Add an agent</h1>
+      <p className="m-0 text-sm text-muted-foreground">An agent is an AI app that can send and receive messages here.</p>
+      <Field id="ag-name" label="Short name" autoComplete="off" autoCapitalize="none" value={name} onChange={(e) => setName(e.target.value)} />
+      <div className="pl-cap">Small letters. Others send messages to this name.</div>
       <TemplatePicker value={template} onChange={setTemplate} />
-      <Field id="ag-name" label="Name" autoComplete="off" autoCapitalize="none" value={name} onChange={(e) => setName(e.target.value)} />
-      {template === "manual" ? <>
-        <Field id="ag-url" label="Webhook address (optional)" type="url" className="font-mono" autoComplete="off" value={url} onChange={(e) => setUrl(e.target.value)} />
-        <div className="pl-cap">Without a webhook the agent reads its inbox instead (pull only).</div>
-      </> : <div className="pl-cap">We'll guide you through both connections after creating the agent.</div>}
+      <div className="pl-cap">Not sure? Pick Another app.</div>
       {err && <Alert>{err}</Alert>}
-      <Button type="submit">Create agent</Button>
+      <Button type="submit">Add {short || "agent"}</Button>
       <Button type="button" variant="ghost" small onClick={onCancel}>Cancel</Button>
     </form>
-  );
-}
-
-function Created({ a, template, onDone }: { a: NewAgent; template: TemplateId; onDone: () => void }) {
-  return (
-    <div className="flex flex-col gap-4 pb-6">
-    <div className="flex flex-col gap-3 px-4">
-      <h1 className="m-0 text-display">{a.name} is ready</h1>
-      <Secret title="Agent token: copy it now" value={a.token} note="Shown once. Parley stores only a hash. The agent sends it with every call." />
-      <Secret title="Webhook signing secret" value={a.webhook_secret} note="The receiver verifies webhook signatures with this. You can show it again later." />
-      <h2 className="pl-h m-0">Set it up</h2>
-    </div>
-    <Setup agent={a} creds={a} owner isNew initialTemplate={template} />
-    <div className="px-4"><Button variant="outline" className="w-full" onClick={onDone}>Done</Button></div>
-    </div>
   );
 }
 
@@ -116,28 +100,45 @@ function Approvals({ agent, reload }: { agent: Agent; reload: () => void }) {
   );
 }
 
-function Detail({ agent, owner, reload, onBack }: { agent: Agent; owner: boolean; reload: () => void; onBack: () => void }) {
-  const [tab, setTab] = useState<"setup" | "appr">("setup");
-  const [creds, setCreds] = useState<Creds | null>(null);
-  return (
-    <div className="flex flex-col gap-3 pb-6">
+/** Which of the two screens an agent has is settled when it opens: a first call during setup must not
+ *  take the steps away. `added` is the agent just created, whose key and picked app are still known. */
+function Detail({ agent, added, owner, reload, onBack }: { agent: Agent; added: CreatedAgent | null; owner: boolean; reload: () => void; onBack: () => void }) {
+  const [tab, setTab] = useState<"conn" | "appr">("conn");
+  const [creds, setCreds] = useState<Creds | null>(added ? { token: added.agent.token, webhook_secret: added.agent.webhook_secret } : null);
+  const [settingUp, setSettingUp] = useState(!agent.set_up);
+  const [fresh, setFresh] = useState(!!added);
+  const first = settingUp ? "Finish setting up" : "Connection";
+  const header: Header = (title: string, chip: Chip) => (
+    <>
       <div className="pl-appbar">
         <Button variant="ghost" className="-ml-3 w-11 !px-0" aria-label="Back" onClick={onBack}><Icon name="back" size="lg" /></Button>
         <div className="flex min-w-0 flex-1 items-center gap-2.5">
           <span className={`pl-av pl-av-lg pl-av-${hueClass(agent.name)}`}>{agent.name.slice(0, 2)}</span>
-          <div><div className="pl-h">{agent.name}</div><div className="pl-cap">{agent.webhook_url ? hostOf(agent.webhook_url) : "Pull only (no webhook)"}</div></div>
+          <h1 className="pl-h wrap-anywhere">{title}</h1>
         </div>
-        <ModeChip agent={agent} />
+        <span className={`pl-chip pl-chip-sm pl-chip-${chip.tone}`}><span className="pl-dot" aria-hidden />{chip.text}</span>
       </div>
-      <div className="pl-tabs mx-4" role="tablist">
-        {([["setup", "Setup"], ["appr", "Approvals"]] as const).map(([id, label]) => (
-          <button key={id} role="tab" aria-selected={tab === id} type="button" onClick={() => setTab(id)}
-            className={`border-0 bg-transparent px-0 py-2 text-label font-semibold ${tab === id ? "-mb-px border-b-2 border-primary text-foreground" : "text-muted-foreground"}`}
-            style={{ borderBottom: tab === id ? "2px solid var(--primary)" : "2px solid transparent" }}>{label}</button>
-        ))}
-      </div>
-      {tab === "setup" ? <Setup agent={agent} creds={creds} owner={owner} onToken={(c) => { setCreds(c); reload(); }} onSaved={reload} />
-        : <Approvals key={agent.name} agent={agent} reload={reload} />}
+      {!fresh && tabs}
+    </>
+  );
+  const tabs = (
+    <div className="pl-tabs mx-4" role="tablist">
+      {([["conn", first], ["appr", "Approvals"]] as const).map(([id, label]) => (
+        <button key={id} role="tab" aria-selected={tab === id} type="button"
+          onClick={() => { setTab(id); if (agent.set_up) setSettingUp(false); }}
+          className={`border-0 bg-transparent px-0 py-2 text-label font-semibold ${tab === id ? "-mb-px text-foreground" : "text-muted-foreground"}`}
+          style={{ borderBottom: tab === id ? "2px solid var(--primary)" : "2px solid transparent" }}>{label}</button>
+      ))}
+    </div>
+  );
+  return (
+    <div className="flex flex-col gap-3 pb-6">
+      {tab === "appr" ? <>{header(agent.name, agent.revoked ? { text: "Blocked", tone: "failed" } : agent.set_up ? { text: "Working", tone: "done" } : { text: "Not connected yet", tone: "waiting" })}
+        <Approvals key={agent.name} agent={agent} reload={reload} /></>
+        : settingUp ? <SettingUp agent={agent} creds={creds} owner={owner} initial={added?.template ?? null} header={header}
+          onToken={(c) => { setCreds(c); reload(); }} onChanged={reload} onLeave={onBack} onDeleted={onBack}
+          onDone={() => { setSettingUp(false); setFresh(false); setCreds(null); reload(); }} />
+        : <Connection agent={agent} creds={creds} owner={owner} header={header} onToken={setCreds} onChanged={reload} onDeleted={onBack} />}
     </div>
   );
 }
@@ -153,10 +154,12 @@ export function Agents({ me }: { me: Me }) {
   const load = useCallback(async () => { try { setAgents(await api<Agent[]>("/agents")); } catch { /* keep */ } }, []);
   useEffect(() => { load(); }, [load]);
 
-  if (created) return <Created a={created.agent} template={created.template} onDone={() => { setOpen(created.agent.name); setCreated(null); load(); }} />;
-  if (adding) return <AddAgent onCancel={() => setAdding(false)} onCreated={(a) => { setAdding(false); setCreated(a); }} />;
-  const agent = agents?.find((a) => a.name === open);
-  if (agent) return <Detail agent={agent} owner={me.is_owner} reload={load} onBack={() => setOpen(null)} />;
+  if (adding) return <AddAgent onCancel={() => setAdding(false)} onCreated={(a) => { setAdding(false); setCreated(a); setOpen(a.agent.name); load(); }} />;
+  const added = created && created.agent.name === open ? created : null;
+  // the new agent shows at once, before the list has it
+  const agent = agents?.find((a) => a.name === open) ?? added?.agent;
+  const close = () => { setOpen(null); setCreated(null); load(); };
+  if (agent) return <Detail key={agent.name} agent={agent} added={added} owner={me.is_owner} reload={load} onBack={close} />;
 
   return (
     <div className="flex flex-col">
@@ -176,7 +179,7 @@ export function Agents({ me }: { me: Me }) {
             {agents.map((a) => (
               <a key={a.name} href={`#${a.name}`} className="pl-li" onClick={(e) => { e.preventDefault(); setOpen(a.name); }}>
                 <span className={`pl-av pl-av-lg pl-av-${hueClass(a.name)}`}>{a.name.slice(0, 2)}</span>
-                <div className="main"><div className="t">{a.name}</div><div className="s">{a.webhook_url ? hostOf(a.webhook_url) : "Pull only (no webhook)"}</div></div>
+                <div className="main"><div className="t">{a.name}</div><div className="s">{!a.set_up ? "Not connected yet" : a.webhook_url ? "Told about messages right away" : "Looks when asked"}</div></div>
                 <ModeChip agent={a} />
               </a>
             ))}
