@@ -43,26 +43,35 @@ describe("Remember me on this device", () => {
   beforeEach(() => localStorage.clear());
   const box = () => screen.getByRole("checkbox", { name: "Remember me on this device" });
 
+  // One-letter fields: each keystroke is slow enough on a busy machine to run a test past its time limit.
   async function signIn(tick: boolean) {
     const f = mockFetch(200, { id: "usr_1", email: "a@b.c", is_owner: true });
-    await userEvent.type(screen.getByLabelText("Email"), "a@b.c");
-    await userEvent.type(screen.getByLabelText("Password"), "whatever-it-is");
+    await userEvent.type(screen.getByLabelText("Email"), "a");
+    await userEvent.type(screen.getByLabelText("Password"), "x");
     if (tick) await userEvent.click(box());
     await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
     return JSON.parse(f.mock.calls[0][1].body).remember;
   }
+  const open = () => render(<SignIn onSignedIn={() => {}} goReset={() => {}} />);
 
-  it("is unticked the first time, sends the choice and shows it again", async () => {
-    const first = render(<SignIn onSignedIn={() => {}} goReset={() => {}} />);
+  it("is unticked the first time, sends a tick and shows it again", async () => {
+    const first = open();
     expect(box()).not.toBeChecked();
     expect(box()).toHaveAccessibleDescription("Stay signed in for 30 days. Leave this off on a shared computer.");
     expect(await signIn(true)).toBe(true);
     first.unmount();
-    const second = render(<SignIn onSignedIn={() => {}} goReset={() => {}} />);
+    open();
     expect(box()).toBeChecked();
+  });
+
+  it("forgets the tick after an unticked sign-in", async () => {
+    const first = open();
+    await signIn(true);
+    first.unmount();
+    const second = open();
     expect(await signIn(true)).toBe(false); // this click unticks it
     second.unmount();
-    render(<SignIn onSignedIn={() => {}} goReset={() => {}} />);
+    open();
     expect(box()).not.toBeChecked();
   });
 
