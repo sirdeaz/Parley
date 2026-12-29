@@ -17,6 +17,7 @@ ph = PasswordHasher()
 COOKIE = "parley_session"
 MIN_PASSWORD = 12
 MISS_LIMIT = 5
+REMEMBER = timedelta(days=30)  # the sign-in screen's help text names this number
 
 
 def sliding_window() -> timedelta:
@@ -94,14 +95,16 @@ def record(s: Session, kind: str, email: str | None, ip: str | None) -> None:
 
 # ---- sessions --------------------------------------------------------------
 
-def start_session(s: Session, user: User, response: Response) -> None:
+def start_session(s: Session, user: User, response: Response, remember: bool = False) -> None:
     token = secrets.token_urlsafe(32)
     t = utcnow()
-    s.add(UserSession(user_id=user.id, token_hash=sha(token), expires_at=t + sliding_window(),
-                      absolute_expires_at=t + absolute_cap()))
+    # Remembered: no idle limit, so both ends are the same moment.
+    life = REMEMBER if remember else absolute_cap()
+    s.add(UserSession(user_id=user.id, token_hash=sha(token), expires_at=t + (life if remember else sliding_window()),
+                      absolute_expires_at=t + life))
     s.commit()
     response.set_cookie(COOKIE, token, httponly=True, secure=not insecure_http(), samesite="lax",
-                        max_age=int(absolute_cap().total_seconds()), path="/")
+                        max_age=int(life.total_seconds()), path="/")
 
 
 def end_sessions(s: Session, user_id: str, except_id: str | None = None) -> int:
@@ -129,7 +132,8 @@ def current_session(request: Request, s: Session = Depends(get_session)) -> User
             s.delete(row)
             s.commit()
         raise HTTPException(401, "Not signed in")
-    row.expires_at = min(t + sliding_window(), row.absolute_expires_at)
+    # Never earlier than it is: a remembered session already ends later than the slide would put it.
+    row.expires_at = max(row.expires_at, min(t + sliding_window(), row.absolute_expires_at))
     s.commit()
     return row
 

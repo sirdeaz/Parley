@@ -3,6 +3,16 @@ import { api, ApiError, type Me } from "../api";
 import { Alert, Button, Code, Field, Heading, Note } from "../ui";
 
 const MIN = 12;
+const REMEMBER_KEY = "parley.remember";
+
+// Storage can be blocked by the browser; signing in must still work then.
+function rememberedChoice(): boolean {
+  try { return localStorage.getItem(REMEMBER_KEY) === "1"; } catch { return false; }
+}
+
+function keepChoice(on: boolean) {
+  try { localStorage.setItem(REMEMBER_KEY, on ? "1" : "0"); } catch { /* the box starts unticked next time */ }
+}
 
 function PasswordCount({ n }: { n: number }) {
   const ok = n >= MIN;
@@ -19,6 +29,7 @@ export function SignIn({ onSignedIn, goReset, goSetup, notice }:
   { onSignedIn: (m: Me) => void; goReset: () => void; goSetup?: () => void; notice?: string }) {
   const [email, setEmail] = useState("");
   const [pw, setPw] = useState("");
+  const [remember, setRemember] = useState(rememberedChoice);
   const [err, setErr] = useState("");
   const [lockedMin, setLockedMin] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -29,7 +40,9 @@ export function SignIn({ onSignedIn, goReset, goSetup, notice }:
     if (!email.trim() || !pw) return setErr("Enter your email and password.");
     setBusy(true);
     try {
-      onSignedIn(await api<Me>("/auth/login", { method: "POST", body: { email, password: pw } }));
+      const me = await api<Me>("/auth/login", { method: "POST", body: { email, password: pw, remember } });
+      keepChoice(remember); // only a sign-in that worked: a box ticked and abandoned is not this device's choice
+      onSignedIn(me);
     } catch (x) {
       setPw("");
       if (x instanceof ApiError && x.status === 429) {
@@ -47,6 +60,14 @@ export function SignIn({ onSignedIn, goReset, goSetup, notice }:
       {notice && <Note role="status">{notice}</Note>}
       <Field id="si-email" label="Email" type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} />
       <Field id="si-pw" label="Password" type="password" autoComplete="current-password" value={pw} onChange={(e) => setPw(e.target.value)} />
+      <label className="flex min-h-11 cursor-pointer items-start gap-2.5 py-1">
+        <input type="checkbox" className="m-0 mt-px size-5 flex-none accent-primary" checked={remember}
+          onChange={(e) => setRemember(e.target.checked)} aria-labelledby="si-remember" aria-describedby="si-remember-help" />
+        <span>
+          <span id="si-remember" className="block text-sm font-semibold">Remember me on this device</span>
+          <span id="si-remember-help" className="block text-caption text-muted-foreground">Stay signed in for 30 days. Leave this off on a shared computer.</span>
+        </span>
+      </label>
       {err && <Alert>{err}</Alert>}
       {lockedMin > 0 && <Alert><b>Too many wrong passwords.</b> Sign-in is paused for {lockedMin} minute{lockedMin > 1 ? "s" : ""}. Try again then.</Alert>}
       <Button type="submit" disabled={busy || lockedMin > 0}>Sign in</Button>

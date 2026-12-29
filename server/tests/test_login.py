@@ -1,4 +1,5 @@
 import logging
+from datetime import timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -110,7 +111,7 @@ def test_users_invite_and_password_change(env):
         assert c2.get("/api/ui/users").status_code == 200
     # owner has two devices; password change ends the other
     with TestClient(c.app) as other:
-        other.post("/api/ui/auth/login", headers=H, json={"email": "fred@example.com", "password": PW})
+        other.post("/api/ui/auth/login", headers=H, json={"email": "fred@example.com", "password": PW, "remember": True})
         assert other.get("/api/ui/auth/me").status_code == 200
         r = c.post("/api/ui/auth/password", headers=H, json={"current": PW, "new": "brand new password!"})
         assert (r.status_code, r.json()["signed_out_elsewhere"]) == (200, 1)
@@ -121,8 +122,51 @@ def test_users_invite_and_password_change(env):
 def test_cli_reset(env, capsys):
     c, code = env
     setup_owner(c, code)
+    c.post("/api/ui/auth/login", headers=H, json={"email": "fred@example.com", "password": PW, "remember": True})
     cli.main(["reset-password", "fred@example.com"])
     out = capsys.readouterr().out
     token = out.split("token=")[1].strip()
     assert c.get("/api/ui/auth/me").status_code == 401  # sessions ended
     assert c.post("/api/ui/auth/redeem", headers=H, json={"token": token, "password": "reset password ok"}).status_code == 200
+
+
+# Intent (the sign-in's "Remember me on this device"): ticked lasts 30 days with no idle limit,
+# unticked ends after 12 hours without use and 30 days at most.
+@pytest.mark.parametrize("remember, idle, signed_in", [
+    (True, timedelta(hours=13), True),
+    (True, timedelta(days=29, hours=23), True),
+    (True, timedelta(days=30, minutes=1), False),
+    (False, timedelta(hours=11), True),
+    (False, timedelta(hours=12, minutes=1), False),
+])
+def test_how_long_a_sign_in_lasts(env, remember, idle, signed_in):
+    c, code = env
+    setup_owner(c, code)
+    r = c.post("/api/ui/auth/login", headers=H,
+               json={"email": "fred@example.com", "password": PW, "remember": remember})
+    assert "Max-Age=2592000" in r.headers["set-cookie"]
+    # a first use must leave a remembered end where it is
+    assert c.get("/api/ui/auth/me").status_code == 200
+    age_sessions(idle)
+    assert c.get("/api/ui/auth/me").status_code == (200 if signed_in else 401)
+
+
+def test_remember_outlives_a_shorter_configured_cap_in_the_cookie_too(env, monkeypatch):
+    c, code = env
+    setup_owner(c, code)
+    monkeypatch.setenv("PARLEY_SESSION_MAX_DAYS", "7")
+    login = {"email": "fred@example.com", "password": PW}
+    assert "Max-Age=604800" in c.post("/api/ui/auth/login", headers=H, json=login).headers["set-cookie"]
+    r = c.post("/api/ui/auth/login", headers=H, json={**login, "remember": True})
+    assert "Max-Age=2592000" in r.headers["set-cookie"]
+    age_sessions(timedelta(days=8))
+    assert c.get("/api/ui/auth/me").status_code == 200
+
+
+def age_sessions(by):
+    """Let time pass: move every stored session end back."""
+    with Session(db.get_engine()) as s:
+        for row in s.exec(select(UserSession)).all():
+            row.expires_at -= by
+            row.absolute_expires_at -= by
+        s.commit()

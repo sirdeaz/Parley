@@ -41,6 +41,7 @@ The image builds the dashboard and serves it from the same FastAPI process, so `
 
 - **HTTPS is required.** Set `PARLEY_BASE_URL=https://...` behind a TLS proxy. For plain-HTTP local trials set `PARLEY_INSECURE_HTTP=1` (the dashboard warns loudly).
 - **First owner:** on first start the log prints `PARLEY SETUP CODE (one time): ...`. Open the app and use it to create the owner.
+- **Staying signed in:** a sign-in ends after 12 hours without use (`PARLEY_SESSION_HOURS`) and at most 30 days after it (`PARLEY_SESSION_MAX_DAYS`). Ticking **Remember me on this device** on the sign-in screen keeps that device signed in for 30 days with no idle limit; neither setting changes that. Signing out, changing the password or resetting it still ends it.
 - **Reset a password:** `docker exec <container> parley reset-password you@example.com`.
 - **Retention:** `PARLEY_RETENTION_DAYS` (default 7). `parley purge` runs it on demand.
 - **Install as an app:** the dashboard is a PWA (More → Install Parley, or "Add to Home Screen").

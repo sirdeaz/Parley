@@ -56,6 +56,7 @@ Self-contained: no external identity provider. Agents and humans use separate pa
 - Email and password. Passwords hashed with argon2id (`argon2-cffi`). Minimum length 12, no complexity rules.
 - Server-side sessions in SQLite. The cookie holds a random opaque token (only its hash is stored): `HttpOnly`, `Secure`, `SameSite=Lax`.
 - Session lifetime: a 12 hour sliding window (each use extends it) with an absolute cap of about 30 days, both configurable. After the cap the user signs in again.
+- **Remember me on this device:** a box on the sign-in screen, unticked the first time; the device then shows the choice of its last sign-in. Ticked, the session and its cookie last 30 days with no idle limit (fixed: the two lifetimes above do not apply). Sign out, password change and password reset end it like any other session. First-run setup and password links never remember.
 - Logout ends only the session on that device. Changing the password ends all of that user's other sessions (the current one stays).
 - CSRF protection: SameSite plus a required custom header on state-changing dashboard calls. The dashboard is served by the same container, so no CORS. Agent tokens stay separate and never work on dashboard routes.
 - **First user:** on first start with an empty database the broker logs a one-time setup code. The first-run screen takes that code plus email and password and creates the owner. After that, that screen is gone.

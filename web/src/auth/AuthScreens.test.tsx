@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NewPassword, Setup, SignIn } from "./AuthScreens";
 
 function mockFetch(status: number, body: unknown, headers: Record<string, string> = {}) {
@@ -35,6 +35,48 @@ describe("SignIn", () => {
     await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
     expect(await screen.findByText(/paused for 5 minutes/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Sign in" })).toBeDisabled();
+  });
+});
+
+// Intent: the box starts unticked, and the device remembers the last choice it signed in with.
+describe("Remember me on this device", () => {
+  beforeEach(() => localStorage.clear());
+  const box = () => screen.getByRole("checkbox", { name: "Remember me on this device" });
+
+  async function signIn(tick: boolean) {
+    const f = mockFetch(200, { id: "usr_1", email: "a@b.c", is_owner: true });
+    await userEvent.type(screen.getByLabelText("Email"), "a@b.c");
+    await userEvent.type(screen.getByLabelText("Password"), "whatever-it-is");
+    if (tick) await userEvent.click(box());
+    await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    return JSON.parse(f.mock.calls[0][1].body).remember;
+  }
+
+  it("is unticked the first time, sends the choice and shows it again", async () => {
+    const first = render(<SignIn onSignedIn={() => {}} goReset={() => {}} />);
+    expect(box()).not.toBeChecked();
+    expect(box()).toHaveAccessibleDescription("Stay signed in for 30 days. Leave this off on a shared computer.");
+    expect(await signIn(true)).toBe(true);
+    first.unmount();
+    const second = render(<SignIn onSignedIn={() => {}} goReset={() => {}} />);
+    expect(box()).toBeChecked();
+    expect(await signIn(true)).toBe(false); // this click unticks it
+    second.unmount();
+    render(<SignIn onSignedIn={() => {}} goReset={() => {}} />);
+    expect(box()).not.toBeChecked();
+  });
+
+  it("keeps the old choice when the sign-in fails", async () => {
+    mockFetch(401, { detail: "Wrong email or password" });
+    const first = render(<SignIn onSignedIn={() => {}} goReset={() => {}} />);
+    await userEvent.type(screen.getByLabelText("Email"), "a@b.c");
+    await userEvent.type(screen.getByLabelText("Password"), "x");
+    await userEvent.click(box());
+    await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    await screen.findByText("Wrong email or password.");
+    first.unmount();
+    render(<SignIn onSignedIn={() => {}} goReset={() => {}} />);
+    expect(box()).not.toBeChecked();
   });
 });
 
