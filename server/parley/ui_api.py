@@ -227,11 +227,10 @@ class ApprovalSettingsIn(BaseModel):
 
 
 @router.put("/agents/{name}/approval", dependencies=write)
-def set_approval(name: str, body: ApprovalSettingsIn, _: User = Depends(auth.current_user),
+def set_approval(name: str, body: ApprovalSettingsIn, id: str | None = None, _: User = Depends(auth.current_user),
                  s: Session = Depends(get_session)):
-    a = s.exec(select(Agent).where(Agent.name == name)).first()
-    if not a:
-        raise HTTPException(404, "Unknown agent")
+    from .ui_threads import _agent
+    a = _agent(s, name, id)
     if body.approval_mode not in approval.MODES or any(v not in approval.RULES for v in body.approval_rules.values()):
         raise HTTPException(422, f"mode must be one of {approval.MODES}; rules must be one of {approval.RULES}")
     a.approval_mode = body.approval_mode

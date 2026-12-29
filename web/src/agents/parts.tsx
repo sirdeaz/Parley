@@ -1,12 +1,12 @@
 // Pieces shared by the setting-up and Connection screens.
 import { useEffect, useState, type ReactNode } from "react";
-import { api, ApiError, type Agent } from "../api";
+import { agentPath, api, ApiError, type Agent } from "../api";
 import { Icon } from "../icons";
 import { Alert, Button, CopyFailed, useCopy } from "../ui";
 import type { Block } from "./templates";
 
 export type Creds = { token: string; webhook_secret: string };
-export type Chip = { text: string; tone: "done" | "waiting" | "failed" };
+export type Chip = { text: string; tone: "done" | "waiting" | "failed" | "neutral" };
 export type Header = (title: string, chip: Chip) => ReactNode;
 
 export function ago(s: number) {
@@ -16,16 +16,26 @@ export function ago(s: number) {
   return `${Math.floor(s / 86400)} days ago`;
 }
 
+/** `failing` overrides the last stored notice, for a screen that has just sent a test. */
+export function chipFor(a: Agent, failing = !!a.webhook_url && a.last_delivery?.ok === false): Chip {
+  if (a.revoked) return { text: "Blocked", tone: "failed" };
+  if (!a.set_up) return { text: "Not connected yet", tone: "waiting" };
+  if (failing) return { text: `Cannot reach ${a.name}`, tone: "failed" };
+  // no call since its key last changed: whether it has the new one is not known
+  if (a.last_seen_seconds == null) return { text: "Not heard from lately", tone: "neutral" };
+  return { text: "Working", tone: "done" };
+}
+
 /** The agent as Parley has it now, asked again every few seconds. */
 export function useLive(agent: Agent) {
   const [live, setLive] = useState(agent);
   useEffect(() => { setLive(agent); }, [agent]);
   useEffect(() => {
     const t = setInterval(async () => {
-      try { const now = (await api<Agent[]>("/agents")).find((a) => a.name === agent.name); if (now) setLive(now); } catch { /* keep */ }
+      try { const now = (await api<Agent[]>("/agents")).find((a) => a.id === agent.id); if (now) setLive(now); } catch { /* keep */ }
     }, 4000);
     return () => clearInterval(t);
-  }, [agent.name]);
+  }, [agent.id]);
   return [live, setLive] as const;
 }
 
@@ -46,10 +56,12 @@ export type Run = ReturnType<typeof useRun>;
 export type SecretKind = "key" | "code";
 /** The access key is known only right after Parley makes it; the security code the owner can ask for again.
  *  Both stay masked until Show, and the code is not fetched before Show or Copy. */
-export function useSecrets(name: string, creds: Creds | null, owner: boolean, run: Run) {
+export function useSecrets(agent: Agent, creds: Creds | null, owner: boolean, run: Run) {
   const [fetched, setFetched] = useState<string | null>(null);
-  const [shown, setShown] = useState<Record<SecretKind, boolean>>({ key: false, code: false });
+  // the value Show was pressed on, so that a replacement starts hidden
+  const [revealed, setRevealed] = useState<Record<SecretKind, string | null>>({ key: null, code: null });
   const known = (kind: SecretKind) => (kind === "key" ? creds?.token ?? null : creds?.webhook_secret ?? fetched);
+  const shown = { key: !!revealed.key && revealed.key === known("key"), code: !!revealed.code && revealed.code === known("code") };
   const placeholder = (kind: SecretKind) => (kind === "key" ? "YOUR_ACCESS_KEY" : "YOUR_SECURITY_CODE");
   const can = (kind: SecretKind) => owner && (kind === "code" || !!creds?.token);
   const masked = (kind: SecretKind) => (!can(kind) ? placeholder(kind) : kind === "key" ? "pty_••••••••" : "whsec_••••••••");
@@ -58,14 +70,14 @@ export function useSecrets(name: string, creds: Creds | null, owner: boolean, ru
     if (have || kind === "key") return have;
     let value: string | null = null;
     await run.run(at, async () => {
-      value = (await api<{ webhook_secret: string }>(`/agents/${name}/secret`)).webhook_secret;
+      value = (await api<{ webhook_secret: string }>(agentPath(agent, "/secret"))).webhook_secret;
       setFetched(value);
     });
     return value;
   }
   async function toggle(kind: SecretKind) {
-    if (shown[kind]) setShown((s) => ({ ...s, [kind]: false }));
-    else if (await get(kind, `show-${kind}`)) setShown((s) => ({ ...s, [kind]: true }));
+    const value = shown[kind] ? null : await get(kind, `show-${kind}`);
+    setRevealed((s) => ({ ...s, [kind]: value }));
   }
   /** What a copy was of, so a new key never reads as already copied. The code stays the same for an
    *  agent's life and is fetched by the copy itself, so it is named by its mask. */

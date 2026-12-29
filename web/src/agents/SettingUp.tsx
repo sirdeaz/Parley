@@ -1,16 +1,18 @@
 import { useState } from "react";
-import { api, type Agent } from "../api";
+import { agentPath, api, type Agent } from "../api";
 import { Button, Field } from "../ui";
 import { NotifyChoice, SaveNotify, TestOutcome, useNotify } from "./notify";
-import { Blocks, Box, Confirm, Fold, SecretRow, Snippet, useLive, useRun, useSecrets, type Ask, type Creds, type Header } from "./parts";
+import { Blocks, Box, chipFor, Confirm, Fold, SecretRow, Snippet, useLive, useRun, useSecrets, type Ask, type Creds, type Header } from "./parts";
 import { TemplatePicker } from "./TemplatePicker";
 import { helpRequest, httpBase, lookWords, templates } from "./templates";
 
 /** Add an agent's second half, and "Finish setting up": the screen an agent has until it first reaches
  *  Parley. `initial` is the template picked while adding it; Parley does not remember the pick. */
-export function SettingUp({ agent, creds, owner, initial, header, onToken, onChanged, onDone, onLeave, onDeleted }: {
+export function SettingUp({ agent, creds, owner, initial, creating, header, onToken, onChanged, onDone, onLeave, onDeleted }: {
   agent: Agent; creds: Creds | null; owner: boolean; initial: string | null; header: Header;
-  onToken: (c: Creds) => void; onChanged: () => void; onDone: () => void; onLeave: () => void; onDeleted: () => void;
+  /** Part of adding the agent, rather than a return to finish. */
+  creating: boolean;
+  onToken: (c: Creds | null) => void; onChanged: () => void; onDone: () => void; onLeave: () => void; onDeleted: () => void;
 }) {
   const [live, setLive] = useLive(agent);
   const [picked, setPicked] = useState(initial);
@@ -18,28 +20,31 @@ export function SettingUp({ agent, creds, owner, initial, header, onToken, onCha
   const [ask, setAsk] = useState<Ask | null>(null);
   const template = templates.find((t) => t.id === picked) ?? null;
   const run = useRun();
-  const secrets = useSecrets(agent.name, creds, owner, run);
-  const n = useNotify(agent.name, agent.webhook_url, template, onChanged);
+  const secrets = useSecrets(agent, creds, owner, run);
+  const n = useNotify(agent, agent.webhook_url, template, onChanged);
   const name = agent.name;
 
   const heard = !!live.set_up;
   const parley = httpBase(parleyInput);
-  const ctx = { name, parley: parley ?? parleyInput, address: n.address, fields: n.fields };
+  const ctx = { name, parley: parley ?? "", address: n.address, fields: n.fields };
   function choose(id: string) {
     if (id === picked) return;
     setPicked(id);
     n.choose(templates.find((t) => t.id === id)!);
   }
   const newKey = () => run.run("key", async () => {
-    const r = await api<Creds & Agent>(`/agents/${name}/token`, { method: "POST" });
+    const r = await api<Creds & Agent>(agentPath(agent, "/token"), { method: "POST" });
     setAsk(null); setLive(r); onToken(r);
   });
-  const remove = () => run.run("delete", async () => { await api(`/agents/${name}`, { method: "DELETE" }); onDeleted(); });
+  const block = () => run.run("block", async () => {
+    setLive(await api<Agent>(agentPath(agent, "/revoke"), { method: "POST" }));
+    setAsk(null); onToken(null); // a key shown here is dead now
+  });
+  const remove = () => run.run("delete", async () => { await api(agentPath(agent), { method: "DELETE" }); onDeleted(); });
 
   return (
     <div className="flex flex-col gap-3.5">
-      {header(`Set up ${name}`, live.revoked ? { text: "Blocked", tone: "failed" }
-        : heard ? { text: "Connected", tone: "done" } : { text: "Not connected yet", tone: "waiting" })}
+      {header(`Set up ${name}`, heard && !live.revoked ? { text: "Connected", tone: "done" } : chipFor(live))}
       <div className="flex flex-col gap-3.5 px-4">
         {heard && (
           <Box label="Connected" tone="done">
@@ -52,15 +57,17 @@ export function SettingUp({ agent, creds, owner, initial, header, onToken, onCha
         <TemplatePicker value={picked} onChange={choose} />
         {!template ? <div className="pl-cap">Pick the app to see the steps. Not sure? Pick Another app.</div> : <>
           <Box title={`1. Connect ${name} to Parley`}>
-            <p className="m-0 text-body-sm">Copy this request and paste it into {name}'s chat.</p>
-            <Snippet label="setup request" text={helpRequest(ctx.parley)} button="Copy request" primary />
+            {parley ? <>
+              <p className="m-0 text-body-sm">Copy this request and paste it into {name}'s chat.</p>
+              <Snippet label="setup request" text={helpRequest(parley)} button="Copy request" primary />
+            </> : <p className="m-0 text-body-sm">Correct the Parley address under Set it up myself instead to get the request.</p>}
             <p className="m-0 text-body-sm">{name} tells you where the access key goes. It works like a password.</p>
             {creds ? <>
               <SecretRow label="Access key" kind="key" copy="Copy key" secrets={secrets} run={run} />
               <div className="pl-cap">Copy it before you leave this page. Parley cannot show it again.</div>
             </> : <div className="pl-cap">{live.revoked ? `${name} is blocked, so its old key no longer works.` : "Parley cannot show the access key again. Use the one you saved, or make a new one."}</div>}
             <Fold title="Set it up myself instead">
-              <Blocks items={template.connect(ctx)} secrets={secrets} run={run} />
+              {parley && <Blocks items={template.connect(ctx)} secrets={secrets} run={run} />}
               <Field id="cn-parley" label={`Parley address, as ${name} reaches it`} type="url" className="font-mono text-xs" value={parleyInput} onChange={(e) => setParleyInput(e.target.value)} />
               {!parley && <div className="pl-cap" role="status">Enter a valid HTTP or HTTPS Parley address without credentials, query or fragment.</div>}
             </Fold>
@@ -79,6 +86,7 @@ export function SettingUp({ agent, creds, owner, initial, header, onToken, onCha
               <Snippet label="check words" text={lookWords} button="Copy words" />
               {owner && <>
                 <Button variant="outline" disabled={!!run.busy || !n.endpoint.url} onClick={() => n.saveAndTest(run)}>{run.busy === "test" ? "Sending…" : "Send a test notice"}</Button>
+                <div className="pl-cap">Sending a test saves the address from step 2 first.</div>
                 {run.failure("test")}
                 {!n.endpoint.url && <div className="pl-cap">Enter the address in step 2 first.</div>}
                 <TestOutcome result={n.result} />
@@ -96,6 +104,8 @@ export function SettingUp({ agent, creds, owner, initial, header, onToken, onCha
           </Box>
         </>}
         {!heard && <Button variant="outline" onClick={onLeave}>Finish later</Button>}
+        {owner && !creating && !live.revoked && (ask === "block" ? <Confirm ask="block" name={name} blocked={false} run={run} onCancel={() => setAsk(null)} onYes={block} />
+          : <Button variant="outline" onClick={() => setAsk("block")}>Block {name}</Button>)}
         {owner && (ask === "delete" ? <Confirm ask="delete" name={name} blocked={live.revoked} run={run} onCancel={() => setAsk(null)} onYes={remove} />
           : <Button variant="reject" onClick={() => setAsk("delete")}>Delete {name}</Button>)}
       </div>

@@ -6,12 +6,12 @@ import type { Agent } from "../api";
 import { plainHttp } from "../test-clipboard";
 import { Agents } from "./Agents";
 
-const bosun: Agent = { name: "bosun", webhook_url: "https://bosun.lan:8443/hook", revoked: false, approval_mode: "strict", approval_rules: { "deploy.*": "ask" } };
+const bosun: Agent = { id: "agt_bosun", name: "bosun", webhook_url: "https://bosun.lan:8443/hook", revoked: false, approval_mode: "strict", approval_rules: { "deploy.*": "ask" } };
 const owner = { id: "u1", email: "o@x.io", is_owner: true };
 /** bosun once it has called Parley with its key: set up, so it has the Connection screen. */
 const connected: Agent = { ...bosun, set_up: true, last_seen_seconds: 120, last_delivery: null };
 /** What creating an agent answers. */
-const created = (name: string) => ({ ...bosun, name, webhook_url: null, set_up: false, token: "pty_SECRET", webhook_secret: "whsec_SIGN" });
+const created = (name: string) => ({ ...bosun, id: `agt_${name}`, name, webhook_url: null, set_up: false, token: "pty_SECRET", webhook_secret: "whsec_SIGN" });
 const box = (name: string | RegExp) => within(screen.getByRole("region", { name }));
 const PICKS = ["Hermes", "Infinitary", "Claude Code", "OpenAI Dots", "Another app"];
 const picks = () => screen.queryByRole("group", { name: "Which app is it?" });
@@ -30,7 +30,7 @@ async function open(user: User, agent: Agent, me = owner, handlers: Record<strin
   return calls;
 }
 const writes = (calls: Call[]) => calls.filter((c) => c.method !== "GET");
-const readsSecret = (calls: Call[]) => calls.some((c) => c.url.endsWith("/secret"));
+const readsSecret = (calls: Call[]) => calls.some((c) => c.url.includes("/secret"));
 
 type Call = { url: string; method: string; body?: unknown };
 function mock(handlers: Record<string, unknown> = {}) {
@@ -38,7 +38,7 @@ function mock(handlers: Record<string, unknown> = {}) {
   vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit = {}) => {
     const method = init.method ?? "GET";
     calls.push({ url, method, body: init.body ? JSON.parse(String(init.body)) : undefined });
-    const key = `${method} ${url}`;
+    const key = `${method} ${url.split("?")[0]}`;
     const body = key in handlers ? handlers[key] : method === "GET" && url === "/api/ui/agents" ? [bosun] : {};
     return body instanceof Response ? body.clone() : new Response(JSON.stringify(body), { status: 201 });
   }));
@@ -74,7 +74,7 @@ describe("Agents", () => {
     await userEvent.click(screen.getByRole("tab", { name: "Approvals" }));
     await userEvent.click(screen.getByRole("radio", { name: /Auto/ }));
     await waitFor(() => expect(calls.some((c) => c.method === "PUT")).toBe(true));
-    expect(calls.find((c) => c.method === "PUT")).toMatchObject({ url: "/api/ui/agents/bosun/approval", body: { approval_mode: "auto", approval_rules: { "deploy.*": "ask" } } });
+    expect(calls.find((c) => c.method === "PUT")).toMatchObject({ url: "/api/ui/agents/bosun/approval?id=agt_bosun", body: { approval_mode: "auto", approval_rules: { "deploy.*": "ask" } } });
     await userEvent.type(screen.getByLabelText("Request type or pattern"), "investigate.*");
     await userEvent.click(screen.getByRole("button", { name: /Add/ }));
     await waitFor(() => expect(calls.filter((c) => c.method === "PUT")).toHaveLength(2));
@@ -88,7 +88,7 @@ describe("Agents", () => {
     const confirm = within(screen.getByRole("alertdialog", { name: "Block bosun?" }));
     expect(writes(calls)).toEqual([]);
     await user.click(confirm.getByRole("button", { name: "Block bosun" }));
-    await waitFor(() => expect(writes(calls).map((c) => c.url)).toEqual(["/api/ui/agents/bosun/revoke"]));
+    await waitFor(() => expect(writes(calls).map((c) => c.url)).toEqual(["/api/ui/agents/bosun/revoke?id=agt_bosun"]));
   });
 
   // Request: "add an owner-only Delete agent". Nothing is deleted on the first press.
@@ -100,7 +100,7 @@ describe("Agents", () => {
     expect(writes(calls)).toEqual([]);
     await user.click(confirm.getByRole("button", { name: "Delete bosun" }));
     expect(await screen.findByRole("heading", { name: "Agents" })).toBeInTheDocument();
-    expect(writes(calls)).toEqual([{ url: "/api/ui/agents/bosun", method: "DELETE", body: undefined }]);
+    expect(writes(calls)).toEqual([{ url: "/api/ui/agents/bosun?id=agt_bosun", method: "DELETE", body: undefined }]);
   });
 
   // Request: "templates show only when adding an agent and on Finish setting up, until the agent first
@@ -145,7 +145,8 @@ describe("Agents", () => {
     await user.click(button("Send a test notice"));
     expect(await screen.findByRole("alert")).toHaveTextContent("Nothing answers at that address.");
     expect(screen.getByRole("alert")).not.toHaveTextContent("refused");
-    expect(calls.find((c) => c.method === "PUT")).toMatchObject({ url: "/api/ui/agents/purser/webhook", body: { webhook_url: "http://10.0.0.7:8644/hook" } });
+    expect(screen.getByText("Sending a test saves the address from step 2 first.")).toBeInTheDocument();
+    expect(calls.find((c) => c.method === "PUT")).toMatchObject({ url: "/api/ui/agents/purser/webhook?id=agt_purser", body: { webhook_url: "http://10.0.0.7:8644/hook" } });
   });
 
   it("guides a new Hermes agent, keeps secrets hidden, and saves only on a press", async () => {
@@ -299,13 +300,13 @@ describe("Agents", () => {
     await user.click(box("New messages").getByRole("button", { name: "Change" }));
     await user.click(button("Save"));
     expect(await screen.findByText("Saved.")).toBeInTheDocument();
-    expect(writes(calls)).toEqual([{ url: "/api/ui/agents/bosun/webhook", method: "PUT", body: { webhook_url: "https://bosun.lan:8443/hook" } }]);
+    expect(writes(calls)).toEqual([{ url: "/api/ui/agents/bosun/webhook?id=agt_bosun", method: "PUT", body: { webhook_url: "https://bosun.lan:8443/hook" } }]);
   });
 
   // Request: the last delivery failure is shown, with the technical text folded.
   it("leads with the last delivery failure and keeps its error in the fold", async () => {
     const user = userEvent.setup();
-    await open(user, { ...connected, last_delivery: { ok: false, error: "ConnectError: refused", seconds_ago: 120 } });
+    await open(user, { ...connected, last_delivery: { id: 7, ok: false, error: "ConnectError: refused", seconds_ago: 120 } });
     const problem = box("Problem");
     expect(problem.getByRole("heading", { name: "Parley cannot reach bosun" })).toBeInTheDocument();
     expect(problem.getByText(/ConnectError: refused\. Failed 2 min ago\./).closest("details")).not.toBeNull();
@@ -315,7 +316,7 @@ describe("Agents", () => {
   // Request: what is wrong or right with deliveries is said plainly; no address means nothing can fail.
   it("shows no failure for an agent Parley does not tell", async () => {
     const user = userEvent.setup();
-    await open(user, { ...connected, webhook_url: null, last_delivery: { ok: false, error: "ConnectError", seconds_ago: 120 } });
+    await open(user, { ...connected, webhook_url: null, last_delivery: { id: 7, ok: false, error: "ConnectError", seconds_ago: 120 } });
     expect(screen.queryByRole("region", { name: "Problem" })).not.toBeInTheDocument();
     expect(screen.getByText("New messages wait until you ask bosun to look.")).toBeInTheDocument();
   });
@@ -396,7 +397,7 @@ describe("Agents", () => {
     answers["GET /api/ui/agents"] = [{ ...connected, last_seen_seconds: null }];
     const answer = fetch;
     vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) =>
-      url === "/api/ui/agents/bosun/token" ? new Response(JSON.stringify({ ...connected, last_seen_seconds: null, token: `pty_${++n}`, webhook_secret: "whsec_S" }), { status: 201 }) : answer(url, init)));
+      url === "/api/ui/agents/bosun/token?id=agt_bosun" ? new Response(JSON.stringify({ ...connected, last_seen_seconds: null, token: `pty_${++n}`, webhook_secret: "whsec_S" }), { status: 201 }) : answer(url, init)));
     const rotate = async () => {
       await user.click(button("New key"));
       await user.click(button("Make new key"));
@@ -445,5 +446,108 @@ describe("Agents", () => {
     expect(screen.queryByRole("button", { name: /^(Show (access|security)|Change|Save|Send|New key|Block|Delete|Let)/ })).not.toBeInTheDocument();
     expect(writes(calls)).toEqual([]);
     expect(readsSecret(calls)).toBe(false);
+  });
+
+  // Accepted plan: templates only until first contact, also when the list was drawn before it.
+  it("opens Connection for an agent that called after the list was drawn", async () => {
+    const answers: Record<string, unknown> = { "GET /api/ui/agents": [bosun] };
+    mock(answers);
+    const user = userEvent.setup();
+    render(<Agents me={owner} />);
+    await screen.findByText("bosun");
+    answers["GET /api/ui/agents"] = [connected];
+    await user.click(screen.getByText("bosun"));
+    expect(await screen.findByRole("tab", { name: "Connection" })).toBeInTheDocument();
+    expect(picks()).not.toBeInTheDocument();
+  });
+
+  // Review finding: a rejected Parley address, which may hold a password, is never put in text to copy.
+  it.each([["finishing setup", bosun], ["on Connection", connected]])("offers no address text to copy while the Parley address is invalid (%s)", async (_, agent) => {
+    const user = userEvent.setup();
+    await open(user, agent);
+    await user.click(agent.set_up ? button("Show technical details") : button("Another app"));
+    const field = screen.getByLabelText("Parley address, as bosun reaches it");
+    await user.clear(field);
+    await user.type(field, "https://me:secret@parley.example");
+    for (const label of ["setup request", "MCP address", "local command config", "HTTP API calls"]) expect(screen.queryByLabelText(label)).not.toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent("me:secret");
+  });
+
+  // Request: secrets show only on Show; that press was for the key on screen, not its replacement.
+  it("keeps a replacement key hidden after the previous one was shown", async () => {
+    const answers: Record<string, unknown> = { "POST /api/ui/agents/bosun/token": { ...connected, last_seen_seconds: null, token: "pty_FIRST", webhook_secret: "whsec_S" } };
+    const user = userEvent.setup();
+    await open(user, connected, owner, answers);
+    mock({ "GET /api/ui/agents": [{ ...connected, last_seen_seconds: null }], ...answers });
+    const rotate = async () => {
+      await user.click(button("New key"));
+      await user.click(button("Make new key"));
+    };
+    await rotate();
+    await user.click(await screen.findByRole("button", { name: "Show access key" }));
+    expect(box("New key").getByLabelText("Access key")).toHaveTextContent("pty_FIRST");
+    mock({ "POST /api/ui/agents/bosun/token": { ...connected, last_seen_seconds: null, token: "pty_SECOND", webhook_secret: "whsec_S" } });
+    await rotate();
+    await waitFor(() => expect(box("New key").getByLabelText("Access key")).toHaveTextContent("••••••••"));
+    expect(document.body).not.toHaveTextContent("pty_SECOND");
+  });
+
+  // Accepted plan: Connection shows the newer of a test and a real message notice.
+  it("lets whichever is newer decide: the test just sent or a message notice", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const failed = (id: number) => ({ ...connected, last_delivery: { id, ok: false, error: "HTTP 500", seconds_ago: 5 } });
+    const answers: Record<string, unknown> = { "GET /api/ui/agents": [failed(7)], "POST /api/ui/agents/bosun/test": { ok: true, status: 200, error: null, hint: null, after: 7 } };
+    mock(answers);
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    render(<Agents me={owner} />);
+    await user.click(await screen.findByText("bosun"));
+    await user.click(box("New messages").getByRole("button", { name: "Change" }));
+    await user.click(button("Send a test notice"));
+    expect(await screen.findByText("Working")).toBeInTheDocument();
+    answers["GET /api/ui/agents"] = [failed(9)];
+    await act(() => vi.advanceTimersByTimeAsync(4100));
+    expect(screen.getByText("Cannot reach bosun")).toBeInTheDocument();
+    expect(screen.queryByText("The test notice arrived.")).not.toBeInTheDocument();
+  });
+
+  // Review finding: after a key change and a reload, nothing shows that the agent has the new key.
+  it("does not call an agent Working when Parley has not heard from it since its key", async () => {
+    await open(userEvent.setup(), { ...connected, last_seen_seconds: null });
+    expect(screen.getByText("Not heard from lately")).toBeInTheDocument();
+    expect(screen.queryByText("Working")).not.toBeInTheDocument();
+  });
+
+  // Review finding: Block, the reversible stop, stays for an agent that never called.
+  it("offers Block on returning to finish setup, and not while adding", async () => {
+    const user = userEvent.setup();
+    const calls = await open(user, bosun);
+    await user.click(button("Block bosun"));
+    await user.click(within(screen.getByRole("alertdialog", { name: "Block bosun?" })).getByRole("button", { name: "Block bosun" }));
+    await waitFor(() => expect(writes(calls).map((c) => c.url)).toEqual(["/api/ui/agents/bosun/revoke?id=agt_bosun"]));
+    await user.click(button("Back"));
+    mock({ "POST /api/ui/agents": created("purser") });
+    await add(user, "purser");
+    expect(await screen.findByRole("heading", { name: "Set up purser" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Block purser" })).not.toBeInTheDocument();
+  });
+
+  // Accepted plan: the failure has a button to change the address; it reaches the field and saves nothing.
+  it("takes Change the address to the field, also after Only when you ask was picked", async () => {
+    const user = userEvent.setup();
+    const calls = await open(user, { ...connected, last_delivery: { id: 7, ok: false, error: "HTTP 500", seconds_ago: 5 } });
+    const field = () => screen.getByLabelText("Address where Parley can reach bosun");
+    await user.click(button("Change the address"));
+    await waitFor(() => expect(field()).toHaveFocus());
+    await user.click(button(/^Only when you ask/));
+    await user.click(button("Change the address"));
+    await waitFor(() => expect(field()).toHaveFocus());
+    expect(writes(calls)).toEqual([]);
+  });
+
+  // Request: everyday words; the label has to fit a phone row whole.
+  it("says in the list how each set-up agent hears of messages", async () => {
+    mock({ "GET /api/ui/agents": [connected] });
+    render(<Agents me={owner} />);
+    expect(await screen.findByText("Notifies right away")).toBeInTheDocument();
   });
 });

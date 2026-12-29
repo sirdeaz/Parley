@@ -8,7 +8,7 @@ import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
-from sqlmodel import Session, func, select
+from sqlmodel import Session, select
 from sqlalchemy.orm import object_session
 
 from . import auth, storage
@@ -16,7 +16,7 @@ from .agents import ReservedName, create_agent, delete_agent, replace_token
 from .api import msg_out, subject
 from .auth_models import User
 from .db import get_session
-from .delivery import SYSTEM_SENDER, deliver, signed_headers
+from .delivery import SYSTEM_SENDER, deliver, signed_headers, url_key
 from .models import Agent, Attachment, Event, FirstContact, LastSeen, Message, Thread, now
 
 router = APIRouter(prefix="/api/ui", tags=["dashboard"])
@@ -130,25 +130,27 @@ NAME = re.compile(r"^[a-z][a-z0-9_-]{1,31}$")
 
 
 def last_delivery(s: Session, a: Agent) -> dict | None:
-    """How the newest webhook attempt to this agent's address went, from the event log, so it goes with
-    retention."""
-    moved = s.exec(select(func.max(Event.id)).where(Event.kind == "agent.address", Event.actor == a.id)).one()
-    row = s.exec(select(Event).join(Message, Message.id == Event.message_id)
-                 .where(Event.kind.in_(["delivery.ok", "delivery.error"]), Message.recipient == a.name,
-                        Event.at >= a.created_at,  # an earlier agent of this name had its own address
-                        Event.id > (moved or 0))
-                 .order_by(Event.id.desc())).first()
-    if not row:
+    """How the newest webhook attempt to this agent at its current address went, from the event log, so it
+    goes with retention."""
+    if not a.webhook_url:
         return None
-    at = row.at.replace(tzinfo=timezone.utc)  # SQLite drops the zone
-    return {"ok": row.kind == "delivery.ok", "error": json.loads(row.data_json).get("error"),
-            "seconds_ago": max(0, int((now() - at).total_seconds()))}
+    want = (a.id, url_key(a.webhook_url))
+    rows = s.exec(select(Event).join(Message, Message.id == Event.message_id)
+                  .where(Event.kind.in_(["delivery.ok", "delivery.error"]), Message.recipient == a.name)
+                  .order_by(Event.id.desc()))
+    for row in rows:
+        data = json.loads(row.data_json)
+        if (data.get("agent"), data.get("url")) == want:
+            at = row.at.replace(tzinfo=timezone.utc)  # SQLite drops the zone
+            return {"id": row.id, "ok": row.kind == "delivery.ok", "error": data.get("error"),
+                    "seconds_ago": max(0, int((now() - at).total_seconds()))}
+    return None
 
 
 def agent_view(a: Agent) -> dict:
     s = object_session(a)
     seen = s.get(LastSeen, a.id)
-    return {"name": a.name, "webhook_url": a.webhook_url, "revoked": a.revoked,
+    return {"id": a.id, "name": a.name, "webhook_url": a.webhook_url, "revoked": a.revoked,
             "approval_mode": a.approval_mode, "approval_rules": a.approval_rules,
             "last_seen_seconds": None if seen is None else max(0, int(time.time() - seen.at)),
             "set_up": s.get(FirstContact, a.id) is not None, "last_delivery": last_delivery(s, a)}
@@ -179,10 +181,14 @@ def new_agent(body: NewAgentIn, _: User = Depends(auth.owner_only), s: Session =
     return {**agent_view(agent), "token": token, "webhook_secret": agent.webhook_secret}  # token shown once
 
 
-def _agent(s: Session, name: str) -> Agent:
+def _agent(s: Session, name: str, opened: str | None = None) -> Agent:
+    """`opened` is the ID of the agent the person opened: a deleted agent's name can be taken again, and a
+    screen left open must not act on the newcomer."""
     a = s.exec(select(Agent).where(Agent.name == name)).first()
     if not a:
         raise HTTPException(404, "Unknown agent")
+    if opened and opened != a.id:
+        raise HTTPException(404, "That agent was deleted. Go back to Agents and open it again.")
     return a
 
 
@@ -191,44 +197,41 @@ class WebhookIn(BaseModel):
 
 
 @router.put("/agents/{name}/webhook", dependencies=write)
-def set_webhook(name: str, body: WebhookIn, _: User = Depends(auth.owner_only), s: Session = Depends(get_session)):
-    a = _agent(s, name)
-    url = clean_url(body.webhook_url)
-    if url != a.webhook_url:  # what failed or arrived before says nothing about the new address
-        s.add(Event(kind="agent.address", actor=a.id, data_json="{}"))
-    a.webhook_url = url
+def set_webhook(name: str, body: WebhookIn, id: str | None = None, _: User = Depends(auth.owner_only), s: Session = Depends(get_session)):
+    a = _agent(s, name, id)
+    a.webhook_url = clean_url(body.webhook_url)
     s.commit()
     return agent_view(a)
 
 
 @router.post("/agents/{name}/token", dependencies=write)
-def rotate_token(name: str, _: User = Depends(auth.owner_only), s: Session = Depends(get_session)):
+def rotate_token(name: str, id: str | None = None, _: User = Depends(auth.owner_only), s: Session = Depends(get_session)):
     """Replace the agent's token (the old one stops working). The new one is shown once."""
-    a = _agent(s, name)
+    a = _agent(s, name, id)
     token = replace_token(s, a)
     s.commit()
     return {**agent_view(a), "token": token, "webhook_secret": a.webhook_secret}
 
 
 @router.post("/agents/{name}/revoke", dependencies=write)
-def revoke(name: str, _: User = Depends(auth.owner_only), s: Session = Depends(get_session)):
-    a = _agent(s, name)
+def revoke(name: str, id: str | None = None, _: User = Depends(auth.owner_only), s: Session = Depends(get_session)):
+    a = _agent(s, name, id)
     a.revoked = True
     s.commit()
     return agent_view(a)
 
 
 @router.delete("/agents/{name}", dependencies=write)
-def remove(name: str, _: User = Depends(auth.owner_only), s: Session = Depends(get_session)):
-    delete_agent(s, _agent(s, name))
+def remove(name: str, id: str | None = None, _: User = Depends(auth.owner_only), s: Session = Depends(get_session)):
+    delete_agent(s, _agent(s, name, id))
     s.commit()
     return {"deleted": name}
 
 
 @router.get("/agents/{name}/secret")
-def webhook_secret(name: str, _: User = Depends(auth.owner_only), s: Session = Depends(get_session)):
+def webhook_secret(name: str, id: str | None = None, _: User = Depends(auth.owner_only), s: Session = Depends(get_session)):
     """The signing secret the receiver needs to verify webhooks."""
-    return {"webhook_secret": _agent(s, name).webhook_secret}
+    return {"webhook_secret": _agent(s, name, id).webhook_secret}
 
 
 # Read by people who may not know what a port or a signature is; the raw error is shown apart, folded.
@@ -243,11 +246,17 @@ HINTS = {
 
 
 @router.post("/agents/{name}/test", dependencies=write)
-def test_webhook(name: str, _: User = Depends(auth.owner_only), s: Session = Depends(get_session)):
+def test_webhook(name: str, id: str | None = None, _: User = Depends(auth.owner_only), s: Session = Depends(get_session)):
     """Send one signed ping to the agent's webhook now and say plainly what happened."""
-    a = _agent(s, name)
+    a = _agent(s, name, id)
     if not a.webhook_url:
         raise HTTPException(422, "Enter the agent's address first.")
+    result = _ping(a)
+    # message notices up to `after` are older than this test; a later one says more than it does
+    return {**result, "after": (last_delivery(s, a) or {}).get("id", 0)}
+
+
+def _ping(a: Agent) -> dict:
     body = json.dumps({"id": "msg_test", "thread_id": "thr_test", "parent_id": None, "from": "parley", "to": a.name,
                        "intent": "parley.test", "payload": {"note": "Test call from Parley. Nothing to do."}}).encode()
     try:

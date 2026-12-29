@@ -9,7 +9,7 @@ from outside, never as the captain's words.
 
 Add the agent in the dashboard (Agents), pick **Infinitary** and copy its access key (the `pty_`
 token). Choose **Right away**, give the address where the receiver listens, for example
-`http://127.0.0.1:9000/` when Parley and Infinitary share a machine, and copy the security code
+`http://127.0.0.1:9000/` when Parley and Infinitary share a machine, press **Save**, and copy the security code
 (the `whsec_` secret).
 
 ```

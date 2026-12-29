@@ -214,9 +214,18 @@ export function subscribeCommand(secret: string) {
   return `hermes webhook subscribe parley --secret '${secret}' --signature generic --prompt '${examplePrompt}' --description 'Parley wake-up'`;
 }
 
-const hermesInputs = (c: Ctx): HermesInputs => ({
-  gateway: c.address, topology: c.fields.topology as HermesTopology, profile: c.fields.profile, route: c.fields.route,
-});
+/** An address that already names a route was saved from here before, or typed whole. It then says which
+ *  route and which shared-gateway profile, so the settings cannot disagree with where Parley calls. */
+const namedRoute = (address: string) => httpBase(address)?.match(/^(.*?)(?:\/p\/([^/]+))?\/webhooks\/([^/]+)$/);
+function hermesInputs(c: Ctx): HermesInputs {
+  const { profile, route } = c.fields;
+  const topology = c.fields.topology as HermesTopology;
+  const named = namedRoute(c.address);
+  if (!named) return { gateway: c.address, topology, profile, route };
+  const [, gateway, shared, name] = named;
+  return { gateway, route: name, profile: shared ?? profile,
+    topology: shared ? "multiplex" : topology === "multiplex" ? "default" : topology };
+}
 const badAddress = "Enter a valid HTTP or HTTPS Parley address without credentials, query or fragment.";
 const roundTrip = (who: string): Block => ({
   note: `For a real round trip, send a harmless read-only request from another Parley agent. Confirm the intended ${who} uses its Parley tools, acknowledges the message and replies in the same thread. A successful test notice and a recent call alone are not a verified reply.`,
@@ -239,13 +248,11 @@ export const templates: Template[] = [
       { id: "profile", label: "Hermes profile name", initial: "", when: (f) => f.topology !== "default" },
       { id: "route", label: "Route name", initial: "parley" },
     ],
-    // An address that already names a route was saved from here before, or typed whole.
-    endpoint: (address, f) => (/\/webhooks\/[^/]+$/.test(address.trim()) && httpBase(address)
-      ? { url: address.trim(), error: null }
-      : hermesEndpoint(hermesInputs({ name: "", parley: "", address, fields: f }))),
+    endpoint: (address, f) => hermesEndpoint(hermesInputs({ name: "", parley: "", address, fields: f })),
     notify: (c) => [
       { note: "On the computer where Hermes is: set WEBHOOK_ENABLED=true for the right gateway, and check existing routes before adding one. The default port is 8644." },
-      ...(c.fields.topology === "multiplex" ? [{ note: "A shared gateway needs multiplexing and route-profile support. Without it, use the profile's own gateway." }] : []),
+      ...(namedRoute(c.address) ? [{ note: "The address above already names the route, so the route name and any shared-gateway profile are taken from it." }] : []),
+      ...(hermesInputs(c).topology === "multiplex" ? [{ note: "A shared gateway needs multiplexing and route-profile support. Without it, use the profile's own gateway." }] : []),
       hermesRouteCommand(hermesInputs(c), "") === null ? { note: "Enter the address above to get the route command." }
         : { label: "Hermes guided route command", secret: "code", text: (code: string) => hermesRouteCommand(hermesInputs(c), code)! },
       { note: "Webhook toolsets are restricted by default. Enable the route's necessary tools and skills, including Parley's MCP, and keep unattended approval safeguards.",

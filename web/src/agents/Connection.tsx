@@ -1,8 +1,8 @@
-import { useState } from "react";
-import { api, type Agent } from "../api";
+import { useEffect, useState } from "react";
+import { agentPath, api, type Agent } from "../api";
 import { Button, Field } from "../ui";
 import { NotifyChoice, SaveNotify, TestOutcome, useNotify } from "./notify";
-import { ago, Box, Confirm, Fold, SecretRow, SecretSnippet, Snippet, useLive, useRun, useSecrets, type Ask, type Chip, type Creds, type Header } from "./parts";
+import { ago, Box, chipFor, Confirm, Fold, SecretRow, SecretSnippet, Snippet, useLive, useRun, useSecrets, type Ask, type Chip, type Creds, type Header } from "./parts";
 import { authHeader, httpBase, httpCalls, httpWaitRule, instruction, localProgram, replaceKeyRequest } from "./templates";
 
 /** An agent that is set up: only what Parley holds, the same for every app. */
@@ -17,30 +17,38 @@ export function Connection({ agent, creds, owner, header, onToken, onChanged, on
   const [parleyInput, setParleyInput] = useState(window.location.origin);
   const [keyDone, setKeyDone] = useState(false);
   const run = useRun();
-  const secrets = useSecrets(agent.name, creds, owner, run);
-  const n = useNotify(agent.name, agent.webhook_url, null, onChanged);
+  const secrets = useSecrets(agent, creds, owner, run);
+  const n = useNotify(agent, agent.webhook_url, null, onChanged);
   const name = agent.name;
-  const parley = httpBase(parleyInput) ?? parleyInput;
-  const ctx = { name, parley, address: n.address, fields: n.fields };
+  const parley = httpBase(parleyInput);
+  const ctx = { name, parley: parley ?? "", address: n.address, fields: n.fields };
 
   const heardAt = live.last_seen_seconds;
   const delivery = live.last_delivery;
-  // a test just sent says more than the last stored delivery
-  const failing = !!n.stored && (n.result ? !n.result.ok : delivery?.ok === false);
+  // of a test just sent and the last message notice, the newer one counts
+  const result = n.result && !(delivery && delivery.id > n.result.after) ? n.result : null;
+  const failing = !!n.stored && (result ? !result.ok : delivery?.ok === false);
   const newKeyPending = !!creds && heardAt == null;
-  const chip: Chip = live.revoked ? { text: "Blocked", tone: "failed" }
-    : newKeyPending ? { text: "Waiting for new key", tone: "waiting" }
-    : failing ? { text: `Cannot reach ${name}`, tone: "failed" } : { text: "Working", tone: "done" };
+  const chip: Chip = !live.revoked && newKeyPending ? { text: "Waiting for new key", tone: "waiting" }
+    : chipFor({ ...live, set_up: true }, failing);
+
+  const [toAddress, setToAddress] = useState(0);
+  useEffect(() => { if (toAddress) document.getElementById("cn-wake")?.focus(); }, [toAddress]);
+  function changeAddress() {
+    setEditing(true);
+    if (n.wake !== "call") n.setWake("call");
+    setToAddress((x) => x + 1);
+  }
 
   const newKey = () => run.run("key", async () => {
-    const r = await api<Creds & Agent>(`/agents/${name}/token`, { method: "POST" });
+    const r = await api<Creds & Agent>(agentPath(agent, "/token"), { method: "POST" });
     setAsk(null); setKeyDone(false); setLive(r); onToken(r); onChanged();
   });
   const block = () => run.run("block", async () => {
-    setLive(await api<Agent>(`/agents/${name}/revoke`, { method: "POST" }));
+    setLive(await api<Agent>(agentPath(agent, "/revoke"), { method: "POST" }));
     setAsk(null); onToken(null); onChanged(); // a key shown here is dead now
   });
-  const remove = () => run.run("delete", async () => { await api(`/agents/${name}`, { method: "DELETE" }); onDeleted(); });
+  const remove = () => run.run("delete", async () => { await api(agentPath(agent), { method: "DELETE" }); onDeleted(); });
   const confirm = ask && <Confirm ask={ask} name={name} blocked={live.revoked} run={run} onCancel={() => setAsk(null)}
     onYes={{ key: newKey, block, delete: remove }[ask]} />;
 
@@ -67,15 +75,15 @@ export function Connection({ agent, creds, owner, header, onToken, onChanged, on
           <Box label="Problem" tone="failed">
             <h2 className="pl-h">Parley cannot reach {name}</h2>
             <p className="m-0 text-body-sm">New messages are saved, but {name} is not told about them.</p>
-            <p className="m-0 text-body-sm">{n.result?.hint ?? `Check that ${name} is running, then try again.`}</p>
+            <p className="m-0 text-body-sm">{result?.hint ?? `Check that ${name} is running, then try again.`}</p>
             {owner && <div className="flex flex-wrap gap-2">
               <Button disabled={!!run.busy} onClick={() => n.test(run, "retry")}>{run.busy === "retry" ? "Trying…" : "Try again"}</Button>
-              <Button variant="outline" onClick={() => setEditing(true)}>Change the address</Button>
+              <Button variant="outline" onClick={changeAddress}>Change the address</Button>
             </div>}
             {run.failure("retry")}
             <Fold title="Technical details">
               <div className="pl-cap wrap-anywhere">Address: {n.stored}</div>
-              <div className="pl-cap wrap-anywhere">{n.result ? n.result.error : delivery?.error}{!n.result && delivery ? `. Failed ${ago(delivery.seconds_ago)}.` : ""}</div>
+              <div className="pl-cap wrap-anywhere">{result ? result.error : delivery?.error}{!result && delivery ? `. Failed ${ago(delivery.seconds_ago)}.` : ""}</div>
             </Fold>
           </Box>
         )}
@@ -83,8 +91,8 @@ export function Connection({ agent, creds, owner, header, onToken, onChanged, on
           <div>{heardAt != null ? `Parley last heard from ${name} ${ago(heardAt)}.`
             : creds ? `Parley has not heard from ${name} since its key changed.` : `Parley has not heard from ${name} lately.`}</div>
           {!failing && <div>{!n.stored ? `New messages wait until you ask ${name} to look.`
-            : n.result?.ok ? "The test notice just arrived."
-            : delivery?.ok ? `The last message notice arrived ${ago(delivery.seconds_ago)}.` : "No message notice has been sent yet."}</div>}
+            : result?.ok ? "The test notice just arrived."
+            : delivery?.ok ? `The last message notice arrived ${ago(delivery.seconds_ago)}.` : "Parley has no message notice result for this address yet."}</div>}
         </div>
 
         {creds && heardAt == null && (
@@ -115,8 +123,9 @@ export function Connection({ agent, creds, owner, header, onToken, onChanged, on
             <NotifyChoice name={name} owner={owner} template={null} ctx={ctx} n={n} secrets={secrets} run={run} />
             {n.wake === "call" && <>
               <Button variant="outline" disabled={!!run.busy || !n.endpoint.url} onClick={() => n.saveAndTest(run)}>{run.busy === "test" ? "Sending…" : "Send a test notice"}</Button>
+              <div className="pl-cap">Sending a test saves the address first.</div>
               {run.failure("test")}
-              <TestOutcome result={n.result} />
+              <TestOutcome result={result} />
             </>}
             <SaveNotify n={n} run={run} primary />
           </>}
@@ -143,20 +152,22 @@ export function Connection({ agent, creds, owner, header, onToken, onChanged, on
           </div>
           {details && <>
             <Field id="cn-parley" label={`Parley address, as ${name} reaches it`} type="url" className="font-mono text-xs" value={parleyInput} onChange={(e) => setParleyInput(e.target.value)} />
-            <div className="pl-cap">Parley address for the app (MCP)</div>
-            <Snippet label="MCP address" text={`${parley}/mcp`} />
+            {parley ? <>
+              <div className="pl-cap">Parley address for the app (MCP)</div>
+              <Snippet label="MCP address" text={`${parley}/mcp`} />
+            </> : <div className="pl-cap" role="status">Enter a valid HTTP or HTTPS Parley address without credentials, query or fragment.</div>}
             <div className="pl-cap">Header</div>
             <SecretSnippet label="auth header" kind="key" make={authHeader} secrets={secrets} run={run} />
             <div className="pl-cap">Instruction to give {name}</div>
             <Snippet label="instruction" text={instruction} />
             <div className="pl-cap">After Parley is updated, restart {name}.</div>
-            <Fold title="Other ways to connect">
+            {parley && <Fold title="Other ways to connect">
               <div className="pl-cap">Parley's local program, which adds file attachments. It needs the Parley server package on {name}'s computer.</div>
               <SecretSnippet label="local command config" kind="key" make={(key) => localProgram(parley, key)} secrets={secrets} run={run} />
               <div className="pl-cap">The web API, with the same header on every call, and its instruction:</div>
               <Snippet label="HTTP API calls" text={httpCalls(parley)} />
               <Snippet label="waiting rule for the web API" text={httpWaitRule(parley)} />
-            </Fold>
+            </Fold>}
           </>}
         </Box>
 

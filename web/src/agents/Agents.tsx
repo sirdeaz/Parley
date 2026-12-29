@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { api, ApiError, type Agent, type AgentMode, type Me } from "../api";
+import { agentPath, api, ApiError, type Agent, type AgentMode, type Me } from "../api";
 import { Icon } from "../icons";
 import { hueFor } from "../parts";
 import { Alert, Button, Field } from "../ui";
 import { Connection } from "./Connection";
-import type { Chip, Creds, Header } from "./parts";
+import { chipFor, type Chip, type Creds, type Header } from "./parts";
 import { SettingUp } from "./SettingUp";
 import { TemplatePicker } from "./TemplatePicker";
 
@@ -59,7 +59,7 @@ function Approvals({ agent, reload }: { agent: Agent; reload: () => void }) {
   async function save(nextMode: AgentMode, nextRules: Record<string, "ask" | "auto">) {
     const prev = { mode, rules };
     setMode(nextMode); setRules(nextRules); setErr("");
-    try { await api(`/agents/${agent.name}/approval`, { method: "PUT", body: { approval_mode: nextMode, approval_rules: nextRules } }); reload(); }
+    try { await api(agentPath(agent, "/approval"), { method: "PUT", body: { approval_mode: nextMode, approval_rules: nextRules } }); reload(); }
     catch { setMode(prev.mode); setRules(prev.rules); setErr("Could not save. Nothing changed."); }
   }
 
@@ -133,9 +133,9 @@ function Detail({ agent, added, owner, reload, onBack }: { agent: Agent; added: 
   );
   return (
     <div className="flex flex-col gap-3 pb-6">
-      {tab === "appr" ? <>{header(agent.name, agent.revoked ? { text: "Blocked", tone: "failed" } : agent.set_up ? { text: "Working", tone: "done" } : { text: "Not connected yet", tone: "waiting" })}
+      {tab === "appr" ? <>{header(agent.name, chipFor(agent))}
         <Approvals key={agent.name} agent={agent} reload={reload} /></>
-        : settingUp ? <SettingUp agent={agent} creds={creds} owner={owner} initial={added?.template ?? null} header={header}
+        : settingUp ? <SettingUp agent={agent} creds={creds} owner={owner} initial={added?.template ?? null} creating={fresh} header={header}
           onToken={(c) => { setCreds(c); reload(); }} onChanged={reload} onLeave={onBack} onDeleted={onBack}
           onDone={() => { setSettingUp(false); setFresh(false); setCreds(null); reload(); }} />
         : <Connection agent={agent} creds={creds} owner={owner} header={header} onToken={setCreds} onChanged={reload} onDeleted={onBack} />}
@@ -153,13 +153,15 @@ export function Agents({ me }: { me: Me }) {
 
   const load = useCallback(async () => { try { setAgents(await api<Agent[]>("/agents")); } catch { /* keep */ } }, []);
   useEffect(() => { load(); }, [load]);
+  // which screen an agent gets is settled as it opens, so the list is asked again first
+  const openAgent = async (id: string) => { await load(); setOpen(id); };
 
-  if (adding) return <AddAgent onCancel={() => setAdding(false)} onCreated={(a) => { setAdding(false); setCreated(a); setOpen(a.agent.name); load(); }} />;
-  const added = created && created.agent.name === open ? created : null;
+  if (adding) return <AddAgent onCancel={() => setAdding(false)} onCreated={(a) => { setAdding(false); setCreated(a); setOpen(a.agent.id); load(); }} />;
+  const added = created && created.agent.id === open ? created : null;
   // the new agent shows at once, before the list has it
-  const agent = agents?.find((a) => a.name === open) ?? added?.agent;
+  const agent = agents?.find((a) => a.id === open) ?? added?.agent;
   const close = () => { setOpen(null); setCreated(null); load(); };
-  if (agent) return <Detail key={agent.name} agent={agent} added={added} owner={me.is_owner} reload={load} onBack={close} />;
+  if (agent) return <Detail key={agent.id} agent={agent} added={added} owner={me.is_owner} reload={load} onBack={close} />;
 
   return (
     <div className="flex flex-col">
@@ -177,9 +179,9 @@ export function Agents({ me }: { me: Me }) {
         {agents && agents.length > 0 && (
           <div className="pl-list">
             {agents.map((a) => (
-              <a key={a.name} href={`#${a.name}`} className="pl-li" onClick={(e) => { e.preventDefault(); setOpen(a.name); }}>
+              <a key={a.name} href={`#${a.name}`} className="pl-li" onClick={(e) => { e.preventDefault(); openAgent(a.id); }}>
                 <span className={`pl-av pl-av-lg pl-av-${hueClass(a.name)}`}>{a.name.slice(0, 2)}</span>
-                <div className="main"><div className="t">{a.name}</div><div className="s">{!a.set_up ? "Not connected yet" : a.webhook_url ? "Told about messages right away" : "Looks when asked"}</div></div>
+                <div className="main"><div className="t">{a.name}</div><div className="s">{!a.set_up ? "Not connected yet" : a.webhook_url ? "Notifies right away" : "Looks when asked"}</div></div>
                 <ModeChip agent={a} />
               </a>
             ))}

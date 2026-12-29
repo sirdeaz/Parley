@@ -58,6 +58,11 @@ def _log(s: Session, kind: str, m: Message, **data) -> None:
                 data_json=json.dumps(data)))
 
 
+def url_key(url: str) -> str:
+    """Stands for a webhook address in the event log, which need not hold the address itself."""
+    return hashlib.sha256(url.encode()).hexdigest()[:16]
+
+
 def deliver(message_id: str, client: httpx.Client | None = None) -> None:
     own = client is None
     client = client or httpx.Client(timeout=10)
@@ -99,17 +104,20 @@ def deliver(message_id: str, client: httpx.Client | None = None) -> None:
                     inbox_only()
                     return
                 ts = str(int(time.time()))
+                # read before the call: the address may change, or the name pass to another agent, while it runs
+                url = agent.webhook_url
+                to = {"agent": agent_id, "url": url_key(url or "")}
                 try:
-                    r = client.post(agent.webhook_url, content=body, headers=signed_headers(agent.webhook_secret, body, ts))
+                    r = client.post(url, content=body, headers=signed_headers(agent.webhook_secret, body, ts))
                     r.raise_for_status()
                     m.attempts, m.last_error, m.delivered_at = attempt, None, now()
-                    _log(s, "delivery.ok", m, attempt=attempt)
+                    _log(s, "delivery.ok", m, attempt=attempt, **to)
                     waits.discharge(s, m)
                     s.commit()
                     return
                 except httpx.HTTPError as e:
                     m.attempts, m.last_error = attempt, f"{type(e).__name__}: {e}"[:300]
-                    _log(s, "delivery.error", m, attempt=attempt, error=m.last_error)
+                    _log(s, "delivery.error", m, attempt=attempt, error=m.last_error, **to)
                     s.commit()
                     if attempt <= n_retries:
                         time.sleep(backoff(attempt))

@@ -166,3 +166,57 @@ def test_last_delivery_reports_the_newest_attempt_at_the_current_address(env, mo
     assert view(ui, "atlas")["last_delivery"]["ok"] is False
     ui.put("/api/ui/agents/atlas/webhook", headers=H, json={"webhook_url": "http://atlas.test/new"})
     assert view(ui, "atlas")["last_delivery"] is None
+
+
+def test_an_answer_from_the_old_address_is_not_the_new_ones_result(env, monkeypatch):
+    # Review finding: a wake-up still running when the address changes must not speak for the new address.
+    ui, agents = env
+    add(ui, "atlas", "http://atlas.test/hook")
+    other = add(ui, "bosun")
+    real = httpx.Client
+
+    def answer(req):
+        ui.put("/api/ui/agents/atlas/webhook", headers=H, json={"webhook_url": "http://atlas.test/new"})
+        return httpx.Response(200)
+
+    monkeypatch.setattr(delivery.httpx, "Client", lambda *a, **k: real(transport=httpx.MockTransport(answer)))
+    assert agents.post("/api/agent/messages", headers=other, json={"to": "atlas", "intent": "note"}).status_code == 201
+    assert view(ui, "atlas")["last_delivery"] is None
+
+
+def test_a_test_says_which_notices_are_older_than_it(env, monkeypatch):
+    # Accepted plan: Connection shows the newer of a test and a real message notice.
+    ui, agents = env
+    add(ui, "atlas", "http://atlas.test/hook")
+    other = add(ui, "bosun")
+    real = httpx.Client
+    monkeypatch.setattr(delivery.httpx, "Client", lambda *a, **k: real(transport=httpx.MockTransport(lambda r: httpx.Response(200))))
+    monkeypatch.setattr(httpx, "post", lambda *a, **k: httpx.Response(200))
+    send = lambda: agents.post("/api/agent/messages", headers=other, json={"to": "atlas", "intent": "note"})
+    send()
+    before = view(ui, "atlas")["last_delivery"]["id"]
+    assert ui.post("/api/ui/agents/atlas/test", headers=H).json()["after"] == before
+    send()
+    assert view(ui, "atlas")["last_delivery"]["id"] > before
+
+
+def test_a_screen_left_open_cannot_act_on_a_new_agent_of_the_same_name(env):
+    # Review finding: the name is free again after Delete, so an old tab must not reach the newcomer.
+    ui, agents = env
+    add(ui, "atlas")
+    old = view(ui, "atlas")["id"]
+    assert ui.delete(f"/api/ui/agents/atlas?id={old}", headers=H).status_code == 200
+    key = add(ui, "atlas", "http://atlas.test/hook")
+    path = "/api/ui/agents/atlas"
+    for r in (ui.delete(f"{path}?id={old}", headers=H),
+              ui.post(f"{path}/token?id={old}", headers=H),
+              ui.post(f"{path}/revoke?id={old}", headers=H),
+              ui.put(f"{path}/webhook?id={old}", headers=H, json={"webhook_url": None}),
+              ui.put(f"{path}/approval?id={old}", headers=H, json={"approval_mode": "strict"}),
+              ui.post(f"{path}/test?id={old}", headers=H),
+              ui.get(f"{path}/secret?id={old}")):
+        assert r.status_code == 404, r.request.url
+    got = view(ui, "atlas")
+    assert (got["revoked"], got["webhook_url"], got["approval_mode"]) == (False, "http://atlas.test/hook", "auto")
+    assert agents.get("/api/agent/inbox", headers=key).status_code == 200
+    assert ui.delete(f"{path}?id={got['id']}", headers=H).status_code == 200

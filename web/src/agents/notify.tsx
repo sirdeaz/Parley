@@ -1,16 +1,17 @@
 // When an agent sees a new message: the choice and what each way needs, the same on both screens.
 import { useState } from "react";
-import { api } from "../api";
+import { agentPath, api, type Agent } from "../api";
 import { Alert, Button, Field } from "../ui";
 import { Blocks, Choice, Fold, SecretRow, SecretSnippet, Snippet, type Run, type Secrets } from "./parts";
 import { helperCommand, lookWords, timerExample, type Ctx, type Listener, type Template, type Wake } from "./templates";
 
-export type TestResult = { ok: boolean; status: number | null; error: string | null; hint: string | null };
+/** `after` is the newest message notice Parley knew of when the test ran. */
+export type TestResult = { ok: boolean; status: number | null; error: string | null; hint: string | null; after: number };
 
 const initialFields = (t: Template | null): Record<string, string> => Object.fromEntries((t?.fields ?? []).map((f) => [f.id, f.initial]));
 
 /** What is chosen on screen. Parley saves one thing of it: the address it calls, or none. */
-export function useNotify(name: string, saved: string | null, template: Template | null, onSaved: () => void) {
+export function useNotify(agent: Agent, saved: string | null, template: Template | null, onSaved: () => void) {
   const [stored, setStored] = useState(saved);
   const [wake, setWake] = useState<Wake>(saved ? "call" : template?.wake ?? "inbox");
   const [address, setAddressValue] = useState(saved ?? "");
@@ -26,7 +27,7 @@ export function useNotify(name: string, saved: string | null, template: Template
   }
   const endpoint = template?.endpoint && address.trim() ? template.endpoint(address, fields) : { url: address.trim(), error: null };
   async function put(url: string) {
-    await api(`/agents/${name}/webhook`, { method: "PUT", body: { webhook_url: url } });
+    await api(agentPath(agent, "/webhook"), { method: "PUT", body: { webhook_url: url } });
     setStored(url.trim() || null);
     onSaved();
   }
@@ -46,11 +47,11 @@ export function useNotify(name: string, saved: string | null, template: Template
     saveAndTest: (run: Run, at = "test") => run.run(at, async () => {
       setResult(null); setDone(false);
       await put(endpoint.url ?? "");
-      setResult(await api<TestResult>(`/agents/${name}/test`, { method: "POST" }));
+      setResult(await api<TestResult>(agentPath(agent, "/test"), { method: "POST" }));
       onSaved();
     }),
     test: (run: Run, at: string) => run.run(at, async () => {
-      setResult(await api<TestResult>(`/agents/${name}/test`, { method: "POST" }));
+      setResult(await api<TestResult>(agentPath(agent, "/test"), { method: "POST" }));
     }),
   };
 }

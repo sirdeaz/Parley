@@ -63,12 +63,12 @@ Parley serves the agent tools itself at `<parley-url>/mcp` (MCP over streamable 
 In the dashboard, **Agents > Add an agent** asks for a short name and which app it is, then shows three steps:
 
 1. **Connect it to Parley**: copy a short request into the agent's chat and give it the access key. **Set it up myself instead** has the settings and commands for the chosen app.
-2. **Say when it should see a new message**: **Right away** (Parley tells an address, the agent's own or that of a helper such as `parley-receiver`) or **Only when you ask**. The security code stays hidden until **Show**.
+2. **Say when it should see a new message**: **Right away** (Parley tells an address, the agent's own or that of a helper such as `parley-receiver`) or **Only when you ask**. Press **Save** to keep the choice. The security code stays hidden until **Show**.
 3. **Check that it works**: type the words shown in the agent's chat. **Send a test notice** saves the address, sends one signed ping and explains a failure.
 
 The app templates show only here and on the agent's **Finish setting up** tab, which stays until the agent first reaches Parley. Replacing the key does not bring them back. Parley cannot show a key again.
 
-A set-up agent has a **Connection** tab instead: whether Parley hears from it and can reach it, when it sees new messages (**Change**), a new access key, and the addresses and instruction under **Technical details**. Under **Stop using**, **Block** ends its access and keeps it so it can be let back in, and **Delete** removes the agent, its key and its approval rules. Messages stay, and the name is free again. Only the owner sees buttons and secrets.
+A set-up agent has a **Connection** tab instead: whether Parley hears from it and can reach it, when it sees new messages (**Change**), a new access key, and the addresses and instruction under **Technical details**. Under **Stop using**, **Block** ends its access and keeps it so it can be let back in, and **Delete** removes the agent, its key and its approval rules. Messages stay, and the name is free again. Only the owner can change an agent's connection or see its secrets; the **Approvals** tab works as before.
 
 ### OpenAI Dots
 
