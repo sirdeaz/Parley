@@ -23,6 +23,7 @@ function mockThread(t: ThreadDetail) {
 }
 afterEach(() => vi.unstubAllGlobals());
 
+
 describe("ThreadView", () => {
   it("keeps a single reply in line and splits several replies into branches", async () => {
     mockThread(thread([
@@ -114,5 +115,29 @@ describe("ThreadView", () => {
     render(<ThreadView id="thr_1" onOpenApprovals={() => {}} />);
     await screen.findByText("task text");
     expect(screen.queryByRole("button", { name: /done|reopen/i })).not.toBeInTheDocument();
+  });
+
+  it("sorts the list newest activity first by default and can flip it", async () => {
+    const row = (id: string, subject: string, updated_at: string) => ({ ...thread([]), id, subject, updated_at, created_at: updated_at, messages: 1 });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify([
+      row("a", "Old one", "2026-12-01T10:00:00Z"), row("b", "New one", "2026-12-20T10:00:00Z")]), { status: 200 })));
+    render(<Threads selected={null} onSelect={() => {}} onOpenApprovals={() => {}} />);
+    const order = () => screen.getAllByRole("link").map((l) => l.textContent?.match(/(Old|New) one/)?.[0]);
+    await screen.findByRole("link", { name: /Old one/ });
+    expect(order()).toEqual(["New one", "Old one"]);
+    await userEvent.selectOptions(screen.getByLabelText("Sort threads"), "updated_asc");
+    expect(order()).toEqual(["Old one", "New one"]);
+  });
+
+  it("lists thread messages newest first when chosen", async () => {
+    mockThread(thread([
+      msg("m1", null, "forge", "bosun", "task", { created_at: "2026-12-16T10:00:00Z" }),
+      msg("m2", "m1", "bosun", "forge", "result", { created_at: "2026-12-16T11:00:00Z" }),
+    ]));
+    render(<ThreadView id="thr_1" onOpenApprovals={() => {}} />);
+    await screen.findByText("task text");
+    await userEvent.selectOptions(screen.getByLabelText("Message order"), "newest");
+    const pos = (t: string) => screen.getByText(t).compareDocumentPosition(screen.getByText("task text"));
+    expect(pos("result text") & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy(); // result comes before task
   });
 });
