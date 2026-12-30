@@ -22,7 +22,7 @@ function mockThread(t: ThreadDetail) {
   return f;
 }
 afterEach(() => vi.unstubAllGlobals());
-const oldestFirst = () => userEvent.selectOptions(screen.getByLabelText("Message order"), "oldest");
+
 
 describe("ThreadView", () => {
   it("keeps a single reply in line and splits several replies into branches", async () => {
@@ -33,8 +33,6 @@ describe("ThreadView", () => {
       msg("m4", "m2", "forge", "bosun", "deploy"),
     ]));
     render(<ThreadView id="thr_1" onOpenApprovals={() => {}} />);
-    await screen.findByLabelText("Message order");
-    await oldestFirst();
     expect(await screen.findByText("task text")).toBeInTheDocument();
     expect(screen.getByText("result text")).toBeInTheDocument();
     expect(screen.getByText("Split into 2 branches")).toBeInTheDocument();
@@ -78,8 +76,6 @@ describe("ThreadView", () => {
       msg("m4", "m2", "parley", "bosun", "approval.rejected", { state: "failed", payload: { rejected_by: "me@x.io", to: "forge", intent: "deploy.production" } }),
     ]));
     render(<ThreadView id="thr_1" onOpenApprovals={() => {}} />);
-    await screen.findByLabelText("Message order");
-    await oldestFirst();
     expect(await screen.findByRole("button", { name: /forge · deploy\.production/ })).not.toHaveTextContent("Failed");
     expect(screen.getByRole("button", { name: /purser · notes/ })).toHaveTextContent("Failed");
   });
@@ -133,13 +129,14 @@ describe("ThreadView", () => {
     expect(order()).toEqual(["Old one", "New one"]);
   });
 
-  it("lists thread messages newest first by default", async () => {
+  it("lists thread messages newest first when chosen", async () => {
     mockThread(thread([
       msg("m1", null, "forge", "bosun", "task", { created_at: "2026-12-16T10:00:00Z" }),
       msg("m2", "m1", "bosun", "forge", "result", { created_at: "2026-12-16T11:00:00Z" }),
     ]));
     render(<ThreadView id="thr_1" onOpenApprovals={() => {}} />);
     await screen.findByText("task text");
+    await userEvent.selectOptions(screen.getByLabelText("Message order"), "newest");
     const pos = (t: string) => screen.getByText(t).compareDocumentPosition(screen.getByText("task text"));
     expect(pos("result text") & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy(); // result comes before task
   });

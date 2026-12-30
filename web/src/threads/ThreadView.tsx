@@ -150,8 +150,8 @@ export function ThreadView({ id, onBack, onOpenApprovals, onChanged }:
   const [t, setT] = useState<ThreadDetail | null>(null);
   const [missing, setMissing] = useState(false);
   const [doneError, setDoneError] = useState("");
-  // newest first lists every message in one flat run; oldest first keeps the conversation tree with its branches
-  const [order, setOrder] = useState<"newest" | "oldest">("newest");
+  // oldest first keeps the conversation tree with its branches; newest first lists every message in one flat run
+  const [order, setOrder] = useState<"newest" | "oldest">("oldest");
 
   const load = async () => {
     try { setT(await api<ThreadDetail>(`/threads/${id}`)); setMissing(false); } catch { setMissing(true); }
@@ -198,8 +198,8 @@ export function ThreadView({ id, onBack, onOpenApprovals, onChanged }:
         Messages
         <select value={order} onChange={(e) => setOrder(e.target.value as "newest" | "oldest")} aria-label="Message order"
           className="rounded-md border border-border bg-transparent px-2 py-1 text-foreground">
-          <option value="newest">Newest first</option>
           <option value="oldest">Oldest first (with branches)</option>
+          <option value="newest">Newest first</option>
         </select>
       </label>
       <div className="px-4 pb-6 pl-lanes">
