@@ -8,7 +8,7 @@ import time
 import httpx
 from sqlmodel import Session
 
-from . import dots, settings
+from . import dots, settings, waits
 from .db import get_engine
 from .models import Agent, Event, Message, Thread, now
 from sqlmodel import select
@@ -67,20 +67,43 @@ def deliver(message_id: str, client: httpx.Client | None = None) -> None:
             m = s.get(Message, message_id)
             agent = s.exec(select(Agent).where(Agent.name == m.recipient)).first()
             if m.state != "pending":
+                waits.discharge(s, m)
+                s.commit()
                 return
+            if waits.hold(s, m):
+                return
+            took = waits.notified(s, m)  # subscriptions that had it before an earlier hold
             if agent and not agent.revoked:
-                dots.notify(agent.id, m, retries(s), backoff)
+                took = dots.notify(agent.id, m, retries(s), backoff, took, hold=lambda done: waits.hold(s, m, done),
+                                   accepted=lambda done: waits.remember(s, m, done))
+            if took is None:  # a wait began, or the message was handled, before all events went out
+                return
+
+            def inbox_only():  # no webhook: it reads its inbox
+                if took:
+                    m.delivered_at = now()
+                waits.discharge(s, m)
+                s.commit()
+
             if not agent or not agent.webhook_url:
-                return  # pull-only agent: it reads its inbox
+                inbox_only()
+                return
             body = json.dumps(_payload(m)).encode()
             n_retries = retries(s)
             for attempt in range(1, n_retries + 2):
+                if waits.hold(s, m, took):
+                    return
+                s.refresh(agent)  # access or the webhook may have gone while the wake-up was held or retrying
+                if agent.revoked or not agent.webhook_url:
+                    inbox_only()
+                    return
                 ts = str(int(time.time()))
                 try:
                     r = client.post(agent.webhook_url, content=body, headers=signed_headers(agent.webhook_secret, body, ts))
                     r.raise_for_status()
                     m.attempts, m.last_error, m.delivered_at = attempt, None, now()
                     _log(s, "delivery.ok", m, attempt=attempt)
+                    waits.discharge(s, m)
                     s.commit()
                     return
                 except httpx.HTTPError as e:
@@ -89,14 +112,16 @@ def deliver(message_id: str, client: httpx.Client | None = None) -> None:
                     s.commit()
                     if attempt <= n_retries:
                         time.sleep(backoff(attempt))
+            if waits.hold(s, m, took):  # handled or waited for during the last attempt: no failure to report
+                return
             if m.sender == SYSTEM_SENDER:  # a note about an undelivered note would never end
-                s.refresh(m)
-                if m.state == "pending":  # not read from the inbox while we were retrying
-                    m.state = "failed"
-                    _log(s, "delivery.note_failed", m, attempts=m.attempts)
-                    s.commit()
+                waits.discharge(s, m)
+                m.state = "failed"
+                _log(s, "delivery.note_failed", m, attempts=m.attempts)
+                s.commit()
                 return
             m.state = "failed"
+            waits.discharge(s, m)
             _log(s, "delivery.failed", m, attempts=m.attempts)
             fail = Message(thread_id=m.thread_id, parent_id=m.id, sender=SYSTEM_SENDER, recipient=m.sender,
                            intent="delivery.failed",

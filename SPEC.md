@@ -26,12 +26,12 @@ Non-goals for v1: running agents itself, role-based routing, heavy auth (OAuth, 
 - Addressing is **by name** in v1. Roles may come later.
 - Delivery is by **webhook**: the broker POSTs to the recipient's endpoint. Nothing stays connected between agents; quiet weeks cost nothing.
 - A message stays `pending` until the recipient **acknowledges**.
-- On failure the broker retries, **two retries** in v1 (configurable). After that the message is marked `failed`, shown as failed in the dashboard, and **a failure message is posted into the same thread to the sender** and delivered to the sender's webhook, so the caller learns about it. A notice whose own delivery fails stays in the inbox and produces no further notice.
+- On failure the broker retries, **two retries** in v1 (configurable). After that the message is marked `failed`, shown as failed in the dashboard, and **a failure message is posted into the same thread to the sender**, returned by the sender's wait on that thread or else delivered to its webhook, so the caller learns about it. A notice whose own delivery fails stays in the inbox and produces no further notice.
 
 ### 3.2 Approval mode (broker level)
 - The broker has its own approval mode, modeled on coding-agent permission modes: strict first, loosened as trust grows, up to auto.
 - Setting: a baseline mode per agent, with overrides per request type (for example investigations on auto, deploys always ask).
-- A held message is `waiting_approval` and is not delivered, and the recipient is not woken, until a human approves in the dashboard. Rejecting posts a rejection into the thread and wakes the sender; approving does not wake them.
+- A held message is `waiting_approval` and is not delivered, and the recipient is not woken, until a human approves in the dashboard. Rejecting posts a rejection into the thread and wakes the sender, or returns it to a sender waiting on the thread; approving does not wake them.
 - Two layers of control: the broker gates **whether and when** a request arrives; each agent's own settings govern **how it acts** afterward. The broker cannot control the latter.
 
 ### 3.3 Waking agents
@@ -39,13 +39,14 @@ Non-goals for v1: running agents itself, role-based routing, heavy auth (OAuth, 
 - Each side runs a tiny receiver for webhooks that wakes its agent (start a run, message Hermes, and so on).
 - An agent on a laptop or home machine needs a reachable address for its receiver; a private network such as Tailscale is the suggested way, without public exposure.
 - MCP is pull-only, so it is used for the agent-facing tools (send, read threads, ack), not for waking.
+- An agent may instead **wait** on a thread (long poll or MCP tool), so the answer reaches the conversation that asked. While it waits, it gets no wake-up for that thread; if the wait is lost, it is woken as usual. A short-lived link for that one thread lets a background command keep waiting without the agent token.
 
 ### 3.4 Storage and retention
 - The broker stores records and attachments itself: files on disk next to the SQLite database, database rows pointing to them.
 - **One** retention policy covers everything (threads, messages, files). Configurable, **default 7 days**. GDPR-minded: keep only what is needed, delete early.
 
 ### 3.5 Auth
-- Each agent has its own secret token, created and revocable in the dashboard, sent with every call.
+- Each agent has its own secret token, created and revocable in the dashboard, sent with every call except a wait link, which reads one thread for an hour and ends with the token.
 - Outgoing webhooks are signed: HMAC signature header plus timestamp to prevent replay (same pattern as GitHub and Stripe). Receivers verify.
 - Heavier schemes can replace this later without changing the model.
 

@@ -3,6 +3,7 @@ import json
 import re
 from datetime import datetime
 
+from sqlalchemy import and_, or_
 from sqlmodel import Session, select
 
 from .models import Event, Message, Thread
@@ -17,6 +18,15 @@ _LEAVES_DONE = ("approval.rejected", "delivery.failed")  # outcomes Parley repor
 
 def visible(m: Message, agent: str) -> bool:
     return m.sender == agent or (m.recipient == agent and m.approval in RELEASED)
+
+
+# A note whose webhook gave up is "failed" but was never read: it stays in the inbox.
+UNREAD = or_(Message.state == "pending", and_(Message.sender == SYSTEM, Message.state == "failed"))
+
+
+def unread(m: Message) -> bool:
+    """`UNREAD`, for a row already loaded."""
+    return m.state == "pending" or (m.sender == SYSTEM and m.state == "failed")
 
 
 def thread_messages(s: Session, thread_id: str, agent: str) -> tuple[list[Message], list[Message]]:

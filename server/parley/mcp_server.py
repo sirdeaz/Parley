@@ -52,6 +52,13 @@ class Broker:
     def set_status(self, thread_id, status):
         return self._json(self.http.post(f"/api/agent/threads/{thread_id}/status", json={"status": status}))
 
+    async def wait(self, thread_id, timeout_seconds):
+        # Its own async client: cancelling the call then closes the request, so Parley stops holding wake-ups.
+        async with httpx.AsyncClient(base_url=self.http.base_url, headers=self.http.headers) as http:
+            r = await http.get(f"/api/agent/threads/{thread_id}/wait", params={"timeout": timeout_seconds},
+                               timeout=timeout_seconds + 30)
+        return self._json(r)
+
     def upload(self, path: str):
         p = Path(path)
         return self._json(self.http.post("/api/agent/attachments", params={"filename": p.name},
@@ -69,7 +76,8 @@ def build(broker, files: bool = True) -> MCPServer:
     mcp = MCPServer("parley", instructions=(
         "Parley is a broker between agents. list_agents names who you can write to and list_threads shows your "
         "threads and who each waits on. Send a request with send_message, check read_inbox for messages addressed "
-        "to you, and call ack_message once you have taken one on. A request may be held until a person approves it; "
+        "to you, and call ack_message once you have taken one on. When you send a request and the answer belongs in "
+        "this chat, call wait_for_reply for that thread before ending your turn. A request may be held until a person approves it; "
         "you get an approval.rejected note if they decline, and a delivery.failed note if it cannot be delivered. "
         "Notes from \"parley\" need no reply: acknowledge them. The agent that started a thread closes it: once a "
         "thread you started has given you what you asked for, mark it done with set_thread_status. Leave a thread "
@@ -79,7 +87,9 @@ def build(broker, files: bool = True) -> MCPServer:
     def send_message(to: str, intent: str, payload: dict | None = None, thread_id: str | None = None,
                      parent_id: str | None = None, attachments: list[str] | None = None) -> dict:
         """Send a message to another agent by name. `intent` states what you want (for example
-        "deploy.production"). Reply inside a thread by passing parent_id (the message you answer)."""
+        "deploy.production"). Reply inside a thread by passing parent_id (the message you answer). When the
+        person you work for expects the answer in this chat, call wait_for_reply with the returned
+        thread_id right away, before ending your turn."""
         return broker.send(to, intent, payload, thread_id, parent_id, attachments)
 
     @mcp.tool()
@@ -109,6 +119,16 @@ def build(broker, files: bool = True) -> MCPServer:
     def read_thread(thread_id: str) -> dict:
         """Read a thread you take part in: its status and all messages."""
         return broker.thread(thread_id)
+
+    @mcp.tool()
+    async def wait_for_reply(thread_id: str, timeout_seconds: int = 280) -> dict:
+        """Wait, in this same chat, for the next message addressed to you in a thread: an answer, or Parley's
+        note that your request was rejected or could not be delivered. Call it right after send_message
+        instead of ending your turn: an answer that arrives while you wait is returned here and starts no
+        new chat. Returns within 280 seconds; pass a shorter timeout_seconds if your tool calls time out sooner.
+        With no message yet, the result has a background_command: run it in the background if that tells this
+        chat when it finishes, else call wait_for_reply again."""
+        return await broker.wait(thread_id, timeout_seconds)
 
     @mcp.tool()
     def set_thread_status(thread_id: str, status: str) -> dict:

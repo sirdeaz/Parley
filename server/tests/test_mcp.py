@@ -43,7 +43,7 @@ def test_lists_agent_tools_only(tools):
     """Request: agents can list agents and threads; no approve tool."""
     a, _, _ = tools
     names = {t.name for t in asyncio.run(a.list_tools())}
-    assert names == {"list_agents", "list_threads", "send_message", "read_inbox", "ack_message", "read_thread", "set_thread_status", "upload_attachment", "download_attachment"}
+    assert names == {"list_agents", "list_threads", "send_message", "read_inbox", "ack_message", "read_thread", "set_thread_status", "wait_for_reply", "upload_attachment", "download_attachment"}
 
 
 def test_roundtrip_through_mcp(tools):
