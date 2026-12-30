@@ -115,7 +115,8 @@ function Branch({ head, all, ctx, depth }: { head: ThreadMsg; all: ThreadMsg[]; 
   );
 }
 
-type Ctx = { onRetry: (id: string) => void; onOpenApprovals: () => void };
+type Order = "latest" | "oldest";
+type Ctx = { onRetry: (id: string) => void; onOpenApprovals: () => void; order: Order };
 
 function descendants(m: ThreadMsg, all: ThreadMsg[]): ThreadMsg[] {
   const kids = all.filter((x) => x.parent_id === m.id);
@@ -123,13 +124,22 @@ function descendants(m: ThreadMsg, all: ThreadMsg[]): ThreadMsg[] {
 }
 
 /** One message, then its replies: a single reply continues in line, several replies split into lanes. */
+/** Branches are ordered by their last message, as the Threads list is by last activity. */
+function lastActivity(m: ThreadMsg, all: ThreadMsg[]): string {
+  return descendants(m, all).reduce((a, x) => (x.created_at > a ? x.created_at : a), m.created_at);
+}
+export function byActivity(list: ThreadMsg[], all: ThreadMsg[], order: Order): ThreadMsg[] {
+  const sign = order === "latest" ? -1 : 1;
+  return [...list].sort((a, b) => sign * lastActivity(a, all).localeCompare(lastActivity(b, all)));
+}
+
 const MAX_INDENT = 3; // deeper replies stay in line so a long back-and-forth does not squeeze against the edge
 
 function Nodes({ list, all, ctx, depth = 0 }: { list: ThreadMsg[]; all: ThreadMsg[]; ctx: Ctx; depth?: number }) {
   return (
     <>
       {list.map((m) => {
-        const kids = all.filter((x) => x.parent_id === m.id);
+        const kids = byActivity(all.filter((x) => x.parent_id === m.id), all, ctx.order);
         return (
           <div key={m.id}>
             <Message m={m} onRetry={ctx.onRetry} onOpenApprovals={ctx.onOpenApprovals} />
@@ -154,8 +164,7 @@ export function ThreadView({ id, onBack, onOpenApprovals, onChanged }:
   const [t, setT] = useState<ThreadDetail | null>(null);
   const [missing, setMissing] = useState(false);
   const [doneError, setDoneError] = useState("");
-  // oldest first keeps the conversation tree with its branches; newest first lists every message in one flat run
-  const [order, setOrder] = useState<"newest" | "oldest">("oldest");
+  const [order, setOrder] = useState<Order>("latest");
 
   const load = async () => {
     try { setT(await api<ThreadDetail>(`/threads/${id}`)); setMissing(false); } catch { setMissing(true); }
@@ -199,18 +208,15 @@ export function ThreadView({ id, onBack, onOpenApprovals, onChanged }:
       </div>
       {doneError && <div className="px-4 pb-2"><Alert>{doneError}</Alert></div>}
       <label className="flex items-center gap-2 px-4 pb-2 text-sm text-muted-foreground">
-        Messages
-        <select value={order} onChange={(e) => setOrder(e.target.value as "newest" | "oldest")} aria-label="Message order"
+        Sort by
+        <select value={order} onChange={(e) => setOrder(e.target.value as Order)} aria-label="Message order"
           className="rounded-md border border-border bg-transparent px-2 py-1 text-foreground">
-          <option value="oldest">Oldest first (with branches)</option>
-          <option value="newest">Newest first</option>
+          <option value="latest">Latest activity</option>
+          <option value="oldest">Oldest activity</option>
         </select>
       </label>
       <div className="px-4 pb-6 pl-lanes">
-        {order === "oldest"
-          ? <Nodes list={roots} all={t.items} ctx={{ onRetry: retry, onOpenApprovals }} />
-          : [...t.items].sort((a, b) => b.created_at.localeCompare(a.created_at)).map((m) => (
-            <Message key={m.id} m={m} onRetry={retry} onOpenApprovals={onOpenApprovals} />))}
+        <Nodes list={byActivity(roots, t.items, order)} all={t.items} ctx={{ onRetry: retry, onOpenApprovals, order }} />
       </div>
     </div>
   );

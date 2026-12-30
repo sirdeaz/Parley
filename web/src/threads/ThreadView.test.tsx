@@ -129,16 +129,19 @@ describe("ThreadView", () => {
     expect(order()).toEqual(["Old one", "New one"]);
   });
 
-  it("lists thread messages newest first when chosen", async () => {
+  it("orders branches by their last message, latest first by default, and flips on Oldest activity", async () => {
     mockThread(thread([
       msg("m1", null, "forge", "bosun", "task", { created_at: "2026-12-16T10:00:00Z" }),
-      msg("m2", "m1", "bosun", "forge", "result", { created_at: "2026-12-16T11:00:00Z" }),
+      msg("m2", "m1", "bosun", "forge", "alpha", { created_at: "2026-12-16T10:05:00Z" }),
+      msg("m3", "m1", "bosun", "forge", "beta", { created_at: "2026-12-16T10:10:00Z" }),
+      msg("m4", "m2", "forge", "bosun", "alpha2", { created_at: "2026-12-16T11:00:00Z" }),
     ]));
     render(<ThreadView id="thr_1" onOpenApprovals={() => {}} />);
-    await screen.findByText("task text");
-    await userEvent.selectOptions(screen.getByLabelText("Message order"), "newest");
-    const pos = (t: string) => screen.getByText(t).compareDocumentPosition(screen.getByText("task text"));
-    expect(pos("result text") & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy(); // result comes before task
+    await screen.findByText("Split into 2 branches");
+    const order = () => screen.getAllByRole("button", { expanded: true }).map((b) => b.textContent?.match(/alpha|beta/)?.[0]);
+    expect(order()).toEqual(["alpha", "beta"]); // alpha's reply is the latest message
+    await userEvent.selectOptions(screen.getByLabelText("Message order"), "oldest");
+    expect(order()).toEqual(["beta", "alpha"]);
   });
 
   it("indents a single reply under the message it answers", async () => {
