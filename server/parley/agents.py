@@ -4,31 +4,58 @@ import secrets
 import time
 
 from fastapi import Depends, Header, HTTPException
+from sqlalchemy import exists, literal, or_
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.exc import SQLAlchemyError
-from sqlmodel import Session, select
+from sqlmodel import Session, delete, select
 
 from .db import get_engine, get_session
-from .models import Agent, LastSeen
+from .models import Agent, EventSubscription, FirstContact, LastSeen, Message
 from .visibility import SYSTEM
 
 
 log = logging.getLogger("parley")
 
 
-def mark_seen(agent_id: str) -> None:
+def mark_seen(agent_id: str, token_hash: str) -> None:
     """Never fails the agent's call: a locked database costs only the timestamp."""
     try:
         with Session(get_engine()) as s:
             last = s.get(LastSeen, agent_id)
             if last and time.time() - last.at < 30:  # seconds; reading spares SQLite's one write lock
                 return
+            # a call let in just before its key was replaced must not speak for the new key
+            current = select(Agent.id, literal(time.time())).where(Agent.id == agent_id, Agent.token_hash == token_hash)
             # one statement: an agent's first two calls can arrive together
-            row = insert(LastSeen).values(agent_id=agent_id, at=time.time())
+            row = insert(LastSeen).from_select(["agent_id", "at"], current)
             s.exec(row.on_conflict_do_update(index_elements=["agent_id"], set_={"at": row.excluded.at}))
+            # same transaction: a recent LastSeen, which returns early above, then implies this row
+            s.exec(insert(FirstContact).from_select(["agent_id", "at"], current).on_conflict_do_nothing())
             s.commit()
     except SQLAlchemyError:
         log.warning("Could not record when agent %s was seen", agent_id, exc_info=True)
+
+
+def backfill_first_contact(s: Session) -> None:
+    """For agents from before `FirstContact`: those seen, or with a message they sent or acknowledged.
+    A message older than the agent belongs to a deleted namesake, so it proves nothing."""
+    used_key = or_(
+        exists().where(LastSeen.agent_id == Agent.id),
+        exists().where(Message.sender == Agent.name, Message.created_at >= Agent.created_at),
+        # `acked_at` is set only by the recipient itself
+        exists().where(Message.recipient == Agent.name, Message.acked_at >= Agent.created_at))
+    rows = select(Agent.id, literal(time.time())).where(used_key)
+    s.exec(insert(FirstContact).from_select(["agent_id", "at"], rows).on_conflict_do_nothing())
+    s.commit()
+
+
+def delete_agent(s: Session, agent: Agent) -> None:
+    """Removes the agent with its key, signing secret and approval rules. Messages stay, addressed by
+    name, so a new agent of that name reads them. The caller commits."""
+    for table in (LastSeen, FirstContact):
+        s.exec(delete(table).where(table.agent_id == agent.id))
+    s.exec(delete(EventSubscription).where(EventSubscription.agent_id == agent.id))
+    s.delete(agent)
 
 
 def hash_token(token: str) -> str:
@@ -74,5 +101,5 @@ def current_agent(
     agent = session.exec(select(Agent).where(Agent.token_hash == hash_token(token))).first()
     if not agent or agent.revoked:
         raise HTTPException(401, "Invalid agent token")
-    mark_seen(agent.id)
+    mark_seen(agent.id, agent.token_hash)
     return agent

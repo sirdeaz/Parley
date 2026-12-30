@@ -4,6 +4,9 @@ export class ApiError extends Error {
   }
 }
 
+// changes made from this page that have been answered
+let writes = 0;
+
 // Dashboard calls use the session cookie; state-changing calls need the CSRF header (spec 3.6).
 export async function api<T = unknown>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
   const method = init.method ?? "GET";
@@ -15,7 +18,7 @@ export async function api<T = unknown>(path: string, init: { method?: string; bo
       ...(init.body !== undefined ? { "Content-Type": "application/json" } : {}),
     },
     body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
-  });
+  }).finally(() => { if (method !== "GET") writes++; });
   if (!res.ok) {
     let detail = res.statusText;
     try {
@@ -26,6 +29,14 @@ export async function api<T = unknown>(path: string, init: { method?: string; bo
     throw new ApiError(res.status, detail, ra ? Number(ra) : undefined);
   }
   return res.json() as Promise<T>;
+}
+
+/** The agents, or null when a change made here was answered after they were asked for: such a list may show
+ *  an agent as it was, and its old key as heard from. */
+export async function readAgents(): Promise<Agent[] | null> {
+  const asked = writes;
+  const list = await api<Agent[]>("/agents");
+  return asked === writes ? list : null;
 }
 
 export type Me = { id: string; email: string; is_owner: boolean };
@@ -53,7 +64,15 @@ export type ThreadMsg = {
 export type ThreadDetail = ThreadRow & { items: ThreadMsg[] };
 
 export type AgentMode = "strict" | "ask_types" | "auto";
-export type Agent = { name: string; webhook_url: string | null; revoked: boolean; approval_mode: AgentMode; approval_rules: Record<string, "ask" | "auto">; last_seen_seconds?: number | null };
+export type Agent = { id: string; name: string; webhook_url: string | null; revoked: boolean; approval_mode: AgentMode; approval_rules: Record<string, "ask" | "auto">; last_seen_seconds?: number | null;
+  /** It has reached Parley at least once; until then it has the setting-up screen. */
+  set_up?: boolean;
+  /** The newest attempt to tell it of a message at its current address. */
+  last_delivery?: { id: number; ok: boolean; error: string | null; seconds_ago: number } | null };
+
+/** Names the agent by ID too: a deleted agent's name can be taken again, and a screen left open must not
+ *  act on the newcomer. */
+export const agentPath = (a: Agent, sub = "") => `/agents/${a.name}${sub}?id=${a.id}`;
 
 export type Delivery = { id: string; thread_id: string; from: string; to: string; type: string; kind: "failed" | "retrying" | "queued"; state: string; attempts: number; last_error: string | null; created_at: string };
 export type UserRow = { id: string; email: string; is_owner: boolean };

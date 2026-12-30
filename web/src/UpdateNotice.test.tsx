@@ -65,27 +65,30 @@ describe("update notice", () => {
     expect(notice()).toBeInTheDocument();
   });
 
+  // Accepted plan: an update never reloads by itself, so nothing half-done is lost.
   it("keeps typed text until Reload is pressed", async () => {
     render(<App />);
     await openAgents();
-    await userEvent.click(await screen.findByRole("button", { name: /Add/ }));
-    await userEvent.type(screen.getByLabelText("Name"), "half-typed");
+    await userEvent.click(await screen.findByRole("button", { name: "Add" }));
+    await userEvent.type(screen.getByLabelText("Short name"), "half-typed");
     served = page("index-BpSE44DX.js");
     await comeBack();
     expect(notice()).toBeInTheDocument();
-    expect(screen.getByLabelText("Name")).toHaveValue("half-typed");
+    expect(screen.getByLabelText("Short name")).toHaveValue("half-typed");
     expect(reload).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole("button", { name: "Reload" }));
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
+  // Accepted plan: a key shown only once is not lost to an update.
   it("keeps a one-time token on screen until Reload is pressed", async () => {
     render(<App />);
     await openAgents();
-    await userEvent.click(await screen.findByRole("button", { name: /Add/ }));
-    await userEvent.type(screen.getByLabelText("Name"), "purser");
-    await userEvent.click(screen.getByRole("button", { name: "Create agent" }));
-    expect(await screen.findByText("pty_SECRET")).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole("button", { name: "Add" }));
+    await userEvent.type(screen.getByLabelText("Short name"), "purser");
+    await userEvent.click(screen.getByRole("button", { name: "Add purser" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Show access key" }));
+    expect(screen.getByText("pty_SECRET")).toBeInTheDocument();
     served = page("index-BpSE44DX.js");
     await comeBack();
     expect(notice()).toBeInTheDocument();

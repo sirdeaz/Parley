@@ -12,6 +12,7 @@ from sqlmodel import Session
 from starlette.concurrency import run_in_threadpool
 
 from . import auth, retention, waits
+from .agents import backfill_first_contact
 from .api import public, router
 from .db import get_engine
 from .delivery import deliver
@@ -85,6 +86,7 @@ async def lifespan(_: FastAPI):
     logging.getLogger("uvicorn.access").addFilter(HideWaitLinks())  # here: the server sets up logging first
     with Session(get_engine()) as s:
         auth.ensure_setup_code(s)
+        backfill_first_contact(s)
     tasks = [asyncio.create_task(purge_forever()), asyncio.create_task(release_forever())]
     async with mcp_http.gate.running():
         yield

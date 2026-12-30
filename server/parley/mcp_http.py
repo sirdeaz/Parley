@@ -130,7 +130,7 @@ class Gate:
             await send({"type": "http.response.start", "status": 401, "headers": [
                 (b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())]})
             return await send({"type": "http.response.body", "body": body})
-        await run_in_threadpool(mark_seen, agent_id)  # it can wait on the database lock
+        await run_in_threadpool(mark_seen, agent_id, token_hash)  # it can wait on the database lock
         CALLER.set((agent_id, token_hash))
         if scope["method"] != "POST":
             return await self.inner(scope, receive, send)

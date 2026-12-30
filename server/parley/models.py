@@ -40,6 +40,14 @@ class LastSeen(SQLModel, table=True):
     at: float  # unix seconds
 
 
+class FirstContact(SQLModel, table=True):
+    """An agent's first call to Parley: from then on it is set up. Unlike `LastSeen` it outlives a token
+    replacement, which changes the key and not the setup."""
+
+    agent_id: str = Field(primary_key=True, foreign_key="agent.id")
+    at: float  # unix seconds
+
+
 class Thread(SQLModel, table=True):
     id: str = Field(default_factory=lambda: new_id("thr"), primary_key=True)
     status: str = "open"

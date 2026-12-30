@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { initialHermes, hermesEndpoint, hermesRouteCommand, hermesSetupPrompt, httpBase, infinitarySetupPrompt, infinitaryReceiverCommand, infinitaryInboxPrompt, claudeMcpCommand, claudeSetupPrompt, claudeLoopPrompt, dotsMcpUrl, dotsSetupPrompt, dotsMonitorPrompt, dotsManualPrompt, claudeInboxPrompt } from "./templates";
-import { subscribeCommand } from "./Setup";
+import { initialHermes, hermesEndpoint, hermesRouteCommand, hermesSetupPrompt, httpBase, infinitarySetupPrompt, infinitaryReceiverCommand, infinitaryInboxPrompt, claudeMcpCommand, claudeSetupPrompt, claudeLoopPrompt, dotsMcpUrl, dotsSetupPrompt, dotsMonitorPrompt, dotsManualPrompt, claudeInboxPrompt, subscribeCommand, templates, type Block } from "./templates";
 
 const gateway = { ...initialHermes, gateway: "https://hermes.example/gateway/" };
 describe("Hermes guide", () => {
@@ -96,3 +95,20 @@ describe("closing and waiting rules in prompts", () => {
     expect(text).toContain("background_command");
   });
 });
+
+// Review finding: one route for the saved address, the setup prompt and the route command.
+describe("Hermes address that already names a route", () => {
+  const address = "https://hermes.example/p/ops/webhooks/inbox";
+  const c = { name: "hermes", parley: "https://parley.example", address, fields: { topology: "default", profile: "", route: "parley" } };
+  const hermes = templates.find((t) => t.id === "hermes")!;
+  const text = (blocks: Block[], label: string) => {
+    const b = blocks.find((x) => x.label === label)!;
+    return typeof b.text === "function" ? b.text("whsec_X") : b.text!;
+  };
+  it("keeps it as the address Parley calls and names it in the prompt and command", () => {
+    expect(hermes.endpoint!(address + "/", c.fields)).toEqual({ url: address, error: null });
+    expect(text(hermes.connect(c), "Hermes setup prompt")).toContain(`profile ops (multiplex gateway) to Parley. Parley MCP: https://parley.example/mcp. Signed wake endpoint: ${address}.`);
+    expect(text(hermes.notify!(c), "Hermes guided route command")).toMatch(/^hermes webhook subscribe 'inbox' --route-profile 'ops' /);
+  });
+});
+

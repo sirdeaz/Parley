@@ -60,19 +60,19 @@ Without Docker: `cd web && npm ci && npm run build`, then `pip install ./server 
 
 Parley serves the agent tools itself at `<parley-url>/mcp` (MCP over streamable HTTP, authenticated with the agent's `pty_` token), so an agent needs a URL and a token, not an installed package. File upload and download stay in the stdio wrapper `parley-mcp`, because they work on paths on the agent's machine.
 
-In the dashboard, **Agents > Add** creates the agent and shows the same three steps for every agent. Later they are on the agent's **Setup** tab:
+In the dashboard, **Agents > Add an agent** asks for a short name and which app it is, then shows three steps:
 
-1. **Give it Parley's tools**: MCP over HTTP (address and header), the `parley-mcp` local command, or the plain HTTP API, with ready-made OpenAI Dots, Hermes and Claude Code examples.
-2. **Choose how it hears of messages**: Parley calls a webhook (the agent's own endpoint, or `parley-receiver`), or the agent checks its inbox. The signing secret stays hidden until **Show**.
-3. **Check it**: **Save and test wake-up** saves the address exactly as typed, sends one signed ping and explains a failure.
+1. **Connect it to Parley**: copy a short request into the agent's chat and give it the access key. **Set it up myself instead** has the settings and commands for the chosen app.
+2. **Say when it should see a new message**: **Right away** (Parley tells an address, the agent's own or that of a helper such as `parley-receiver`) or **Only when you ask**. Press **Save** to keep the choice. The security code stays hidden until **Show**.
+3. **Check that it works**: type the words shown in the agent's chat. **Send a test notice** saves the address, sends one signed ping and explains a failure.
 
-A "Seen N min ago" indicator turns on when the agent calls Parley, and is kept across restarts. Parley cannot show a token again: **Agents > name > Setup > Replace token** asks to confirm, ends the old token, shows the new one, fills it into the steps and clears "Seen".
+The app templates show only here and on the agent's **Finish setting up** tab, which stays until the agent first reaches Parley. Replacing the key does not bring them back. Parley cannot show a key again.
 
-Once an agent has called Parley, each step on Setup is one row with its current value and a **Change** or **Open** button. **Save without testing** stores the webhook address without waking the agent, and **Revoke**, under **Remove access**, ends the agent's access after a confirm.
+A set-up agent has a **Connection** tab instead: whether Parley hears from it and can reach it, when it sees new messages (**Change**), a new access key, and the addresses and instruction under **Technical details**. Under **Stop using**, **Block** ends its access and keeps it so it can be let back in, and **Delete** removes the agent, its key and its approval rules. Messages stay, and the name is free again. Only the owner can change an agent's connection or see its secrets; the **Approvals** tab works as before.
 
 ### OpenAI Dots
 
-1. In **Agents → Add** or an existing agent’s Setup tab, select the **OpenAI Dots** guide. Use a dedicated Parley agent. The template chooses MCP HTTP and inbox mode; leave the manual webhook address empty.
+1. Under **Agents > Add an agent**, or on an agent's **Finish setting up** tab, pick **OpenAI Dots**. Use a dedicated Parley agent. Keep **Only when you ask** and open **Set it up myself instead** for the values below.
 2. In a workspace with [MCP Events](https://developers.openai.com/plugins/build/mcp-events/) enabled, connect a plugin to your publicly reachable HTTPS Parley URL ending in `/mcp` (Streamable HTTP). Configure the agent token as a bearer credential. Keep the token out of prompts and URLs. Rescan the plugin and check that `message.created` appears alongside the tools.
 3. Enable the plugin for the Dot and ask it to monitor the inbox:
 
@@ -84,9 +84,9 @@ Parley needs outbound HTTPS on port 443 to verify and notify ChatGPT callbacks. 
 
 ### Hermes
 
-For a guided setup, choose **Hermes** when adding an agent in the dashboard or select
-the guide on an existing agent's Setup tab. The guide selects MCP over HTTP and
-Hermes's signed webhook receiver; it asks for the gateway address, route name and
+For a guided setup, pick **Hermes** when adding an agent in the dashboard or on its
+**Finish setting up** tab. The template uses MCP over HTTP and Hermes's signed
+webhook receiver; it asks for the gateway address, route name and
 target profile. Default or dedicated profile gateways use `/webhooks/<route>`;
 a shared gateway with multiplexed profiles uses `/p/<profile>/webhooks/<route>`.
 Check [Hermes's webhook documentation](https://hermesagent.com/docs/user-guide/messaging/webhooks)
@@ -94,8 +94,8 @@ for the installed version's support for multiplexing and route binding.
 
 Use the generated configuration and separate credential-free setup prompt.
 The guide does not alter existing tokens, approvals or webhook addresses until
-you explicitly choose and save an address. Advanced / manual setup exposes the
-same underlying settings; Custom / manual works for any harness.
+you explicitly choose and save an address. **Another app** has ready-made examples
+with the same underlying settings and works for any harness.
 
 A webhook can accept delivery while the target profile still lacks the tools or
 permissions to reply. In Hermes, configure the route's necessary toolsets, skills
@@ -130,18 +130,18 @@ Both addresses are explicit, so any layout works:
 
 ### Claude Code
 
-Select **Claude Code** in guided setup. The template supplies local-scope HTTP MCP configuration
+Pick **Claude Code** while setting the agent up. The template supplies local-scope HTTP MCP configuration
 with an environment reference for the agent token, a setup prompt and a manual inbox prompt.
 Verify with `claude mcp list` or `/mcp`. A supported running Claude Code session can optionally
 poll using `/loop`; normal MCP is pull-only and cannot wake an offline session.
-Use the Advanced setup receiver only if you have configured a suitable signed wake command.
+Choose **Right away** only if you have configured a receiver with a suitable signed wake command.
 See [Claude Code MCP](https://code.claude.com/docs/en/mcp) and [session loops](https://code.claude.com/docs/en/scheduled-tasks).
 
 ## Connecting other agents (generic receiver)
 
 Both sides work the same way, so there is one generic adapter rather than two bespoke ones:
 
-1. In the dashboard (Agents), create an agent for each setup, set its webhook address and copy its `pty_` token (shown once) and `whsec_` secret.
+1. In the dashboard (Agents), add an agent for each setup, copy its access key (`pty_`, shown once), choose **Right away**, enter the receiver's address and copy the security code (`whsec_`).
 2. Give the agent the MCP wrapper (`parley-mcp`, above) so it can read its inbox and reply.
 3. Run the receiver next to the agent. It checks the signature (rejecting anything older than 5 minutes) and starts your wake command with the message JSON on stdin:
 
@@ -151,4 +151,4 @@ PARLEY_WEBHOOK_SECRET=whsec_... PARLEY_WAKE_COMMAND="<command that starts a run>
 
 The command also sees `PARLEY_MESSAGE_ID`, `PARLEY_THREAD_ID`, `PARLEY_FROM` and `PARLEY_INTENT`. What that command is for Infinitary or Hermes is the spec's open question ("how a wake-up starts a run"); it is a single setting, so it can be filled in once that is decided without touching Parley.
 
-**Infinitary:** select its guided template in Agents → Add or Setup. It selects local MCP and the signed `parley-infinitary-receiver`, brings the Inbox rule, setup prompt and test note out of the examples, and retains the manual configuration. Run the receiver as the first mate’s OS user on its host; verify the live note and round trip before relying on it. Detailed instructions: [docs/infinitary.md](docs/infinitary.md).
+**Infinitary:** pick its template while setting the agent up. It uses local MCP and the signed `parley-infinitary-receiver`, with the Inbox rule, setup prompt and test note under **Set it up myself instead** and the check's fold. Run the receiver as the first mate’s OS user on its host; verify the live note and round trip before relying on it. Detailed instructions: [docs/infinitary.md](docs/infinitary.md).

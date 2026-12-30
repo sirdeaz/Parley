@@ -135,19 +135,20 @@ def test_connection_test_reports_what_happened(env, monkeypatch):
     r = ui.post("/api/ui/agents/hermes/test", headers=H).json()
     assert r["ok"] and r["status"] == 202
     assert seen["headers"]["X-Webhook-Signature-V2"] == seen["headers"]["X-Parley-Signature"][7:]
-    seen["code"] = 404  # Hermes answers a bad signature like a missing route, so the hint must name both
+    # Request: connection errors in everyday words. Hermes answers a bad signature like a missing route.
+    seen["code"] = 404
     r = ui.post("/api/ui/agents/hermes/test", headers=H).json()
-    assert not r["ok"] and "path" in r["hint"] and "signature was rejected" in r["hint"]
+    assert not r["ok"] and "address" in r["hint"] and "security code" in r["hint"]
     seen["code"] = 401
     r = ui.post("/api/ui/agents/hermes/test", headers=H).json()
-    assert not r["ok"] and "secret" in r["hint"]
+    assert not r["ok"] and "security code" in r["hint"]
 
     def refuse(*a, **k):
         raise httpx.ConnectError("refused")
 
     monkeypatch.setattr(httpx, "post", refuse)
     r = ui.post("/api/ui/agents/hermes/test", headers=H).json()
-    assert not r["ok"] and "published" in r["hint"]
+    assert not r["ok"] and "Nothing answers" in r["hint"] and "refused" in r["error"]
 
 
 def test_agent_shows_when_it_was_last_seen(env):
