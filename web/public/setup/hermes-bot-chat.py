@@ -124,6 +124,13 @@ def setup(args):
              f"edit safely. Tell the user, and with their yes add 'cron_job: {JOB}' to that route yourself, "
              "or run this again with another --route name and give Parley that route's address.")
 
+    # 'webhook subscribe' keeps a route's old profile, and takes over another profile's route without a word
+    taken = read_json(gateway_home / "webhook_subscriptions.json", {}).get(args.route)
+    if taken and taken.get("profile", "default") != (shared or "default"):
+        stop(f"Nothing was changed. The webhook route '{args.route}' already serves the Hermes profile "
+             f"'{taken.get('profile', 'default')}'. Tell the user: give this connection another Route name in Parley "
+             "under step 2, Technical settings, then send the new message.")
+
     try:
         script = fetch(parley + SCRIPT_URL)
         if hashlib.sha256(script).hexdigest() != SCRIPT_SHA256:

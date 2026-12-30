@@ -109,3 +109,13 @@ def test_setup_asks_for_the_keys_by_name_and_keeps_them_out_of_chat(tmp_path, st
     assert done.returncode == 1 and written == []
     assert "PARLEY_TOKEN" in done.stderr and "PARLEY_WEBHOOK_SECRET" in done.stderr
     assert "must not paste them into this chat" in done.stderr
+
+
+def test_setup_leaves_another_profiles_route_alone(tmp_path):
+    """Bug met while testing a shared gateway: a second setup under the same route name took the first one's route."""
+    (tmp_path / "home").mkdir()
+    (tmp_path / "home" / ".env").write_text("PARLEY_TOKEN=x\nPARLEY_WEBHOOK_SECRET=y\n")
+    (tmp_path / "home" / "webhook_subscriptions.json").write_text(json.dumps({"parley": {"profile": "luke"}}))
+    done, written = run_setup(tmp_path, "1.0.8")
+    assert done.returncode == 1 and sorted(f.name for f in written) == [".env", "webhook_subscriptions.json"]
+    assert "already serves the Hermes profile 'luke'" in done.stderr
