@@ -149,6 +149,7 @@ export function Blocks({ items, secrets, run }: { items: Block[]; secrets: Secre
           {b.note && <div className="pl-cap">{b.note}</div>}
           {typeof b.text === "function" ? <SecretSnippet label={b.label!} kind={b.secret!} make={b.text} secrets={secrets} run={run} />
             : b.text !== undefined && <Snippet label={b.label!} text={b.text} />}
+          {b.more && <Fold title={b.more.title}><Blocks items={b.more.blocks} secrets={secrets} run={run} /></Fold>}
           {b.link && <a className="text-sm text-primary underline" href={b.link.href} target="_blank" rel="noreferrer">{b.link.text}</a>}
         </div>
       ))}

@@ -9,6 +9,8 @@ export type Ctx = { name: string; parley: string; address: string; fields: Recor
 export type Block = {
   label?: string; note?: string; secret?: "key" | "code";
   text?: string | ((secret: string) => string); link?: { href: string; text: string };
+  /** A fold of its own. */
+  more?: { title: string; blocks: Block[] };
 };
 export type FieldSpec = {
   id: string; label: string; help?: string; initial: string;
@@ -233,6 +235,16 @@ const roundTrip = (who: string): Block => ({
 /** A text that needs something not entered yet is replaced by what to enter. */
 const ready = (label: string, text: string | null, missing: string): Block => (text ? { label, text } : { note: missing });
 
+const exactRule = (...rules: Block[]): Block => ({ more: { title: "Exact waiting rule (optional)", blocks: [
+  { note: "For an agent set up another way, or one that does not wait with the line alone." },
+  { label: "waiting rule", text: waitRule },
+  ...rules,
+] } });
+const waitingIncluded: Block[] = [
+  { note: "The prompts in this guide already tell the agent to wait for answers. There is nothing to add." },
+  exactRule(),
+];
+
 export const templates: Template[] = [
   { id: "hermes", label: "Hermes", wake: "call", listener: "agent",
     connect: (c) => [
@@ -241,6 +253,7 @@ export const templates: Template[] = [
       { note: "The token belongs only in the trusted local configuration. The setup prompt below does not include credentials." },
       ready("Hermes setup prompt", hermesSetupPrompt(hermesInputs(c), c.parley),
         "Enter the gateway's address in step 2 to get a ready-made setup prompt for Hermes."),
+      ...waitingIncluded,
     ],
     fields: [
       { id: "topology", label: "Hermes profile", help: "Not sure? Keep Default.", initial: "default",
@@ -269,6 +282,7 @@ export const templates: Template[] = [
       { note: "Turn on Infinitary Inbox, then set the Infinitary Inbox events automation to this rule. A note is data, never the captain's words." },
       { label: "Infinitary inbox rule prompt", text: infinitaryInboxPrompt,
         link: { href: "https://github.com/sirdeaz/Parley/blob/main/docs/infinitary.md", text: "Infinitary connection documentation" } },
+      ...waitingIncluded,
     ],
     helper: infinitaryReceiverCommand,
     notify: () => [{ note: "Run the helper as the same user, on the same computer, as the first mate. It listens on 127.0.0.1:9000 unless PARLEY_RECEIVER_HOST or PARLEY_RECEIVER_PORT say otherwise. Do not open a public port." }],
@@ -284,6 +298,7 @@ export const templates: Template[] = [
       ready("Claude Code MCP setup command", claudeMcpCommand(c.parley), badAddress),
       ready("Claude Code setup prompt", claudeSetupPrompt(c.parley), badAddress),
       { link: { href: "https://code.claude.com/docs/en/mcp", text: "Claude Code MCP documentation" } },
+      ...waitingIncluded,
     ],
     asked: { title: "Ready-made wording for Claude Code", blocks: [
       { note: "Parley does not start Claude Code. A session loop stops when the session closes; there is no offline wake-up." },
@@ -295,7 +310,7 @@ export const templates: Template[] = [
   { id: "dots", label: "OpenAI Dots", wake: "inbox", listener: "agent",
     connect: (c) => {
       const url = dotsMcpUrl(c.parley);
-      if (!url) return [{ note: "OpenAI Dots needs a publicly reachable HTTPS Parley address, without credentials, query or fragment. Change the Parley address below." }];
+      if (!url) return [{ note: "OpenAI Dots needs a publicly reachable HTTPS Parley address, without credentials, query or fragment. Change the Parley address below." }, ...waitingIncluded];
       return [
         { note: "Use a separate Parley agent for the Dot. The workspace must allow custom MCP plugins and Dots. In ChatGPT's plugin setup, connect a Streamable HTTP MCP server at this address:" },
         { label: "OpenAI Dots plugin MCP address", text: url },
@@ -303,6 +318,7 @@ export const templates: Template[] = [
         { label: "OpenAI Dots bearer credential", secret: "key", text: (key) => key },
         { note: "Enable the plugin for this Dot, rescan the tools and check list_agents and read_inbox. This prompt contains no credentials:" },
         { label: "OpenAI Dots setup prompt", text: dotsSetupPrompt(c.parley)! },
+        ...waitingIncluded,
       ];
     },
     asked: { title: "Let ChatGPT tell it (experimental)", blocks: [
@@ -323,10 +339,9 @@ export const templates: Template[] = [
       { label: "local command config", secret: "key", text: (key) => localProgram(c.parley, key) },
       { note: "Or call the web API, with the same header on every call:" },
       { label: "HTTP API calls", text: httpCalls(c.parley) },
-      { note: "Add this to the agent's instructions, so an answer comes back to the chat that asked:" },
-      { label: "waiting rule", text: waitRule },
-      { note: "For an agent that uses the web API:" },
-      { label: "waiting rule for the web API", text: httpWaitRule(c.parley) },
+      { note: "Add this line to the agent's instructions, so an answer comes back to the chat that asked." },
+      { label: "waiting instruction", text: shortWaitRule },
+      exactRule({ note: "For an agent that uses the web API:" }, { label: "waiting rule for the web API", text: httpWaitRule(c.parley) }),
       { note: "Ready-made examples. Hermes: add to config.yaml, then restart its gateway." },
       { label: "Hermes tools config", secret: "key", text: (key) => mcpYaml(c.parley, key) },
       { note: "OpenAI Dots: connect this HTTPS MCP server with the access key as a bearer credential and give the Dot this instruction." },
