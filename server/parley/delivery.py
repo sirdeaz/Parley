@@ -103,12 +103,6 @@ def deliver(message_id: str, client: httpx.Client | None = None) -> None:
                 if not agent or agent.revoked or not agent.webhook_url:  # gone while the wake-up was held or retrying
                     inbox_only()
                     return
-                if not agent.webhook_url:  # the owner chose "Only when you ask" since the last attempt
-                    if took:
-                        m.delivered_at = now()
-                    waits.discharge(s, m)
-                    s.commit()
-                    return
                 ts = str(int(time.time()))
                 # read before the call: the address may change, or the name pass to another agent, while it runs
                 url = agent.webhook_url
