@@ -839,7 +839,7 @@ def test_waits_taking_one_reply_at_once_all_get_it_and_note_it_once(parley):
     event.listen(db.get_engine(), "commit", busy_machine)
 
     async def thirty_waits():
-        return await asyncio.gather(*(waits.wait(agent.id, agent.name, agent.token_hash, request["thread_id"], 0,
+        return await asyncio.gather(*(waits.wait(agent.id, agent.name, agent.token_hash, request["thread_id"], 60,
                                                  lambda m, s: m.id) for _ in range(30)))
 
     assert asyncio.run(thirty_waits()) == [[message_id]] * 30
@@ -884,3 +884,59 @@ def test_an_ordinary_send_writes_nothing_about_held_wake_ups(parley, monkeypatch
     event.listen(db.get_engine(), "before_cursor_execute", no_such_write)
     deliver(message_id)
     assert p.woken == [message_id]
+
+
+def held_reads(monkeypatch, thread_id):
+    """Reads of one thread stop at a gate; `active` lists the threads being read right now."""
+    real, gate, active, overlaps = waits._take, threading.Event(), [], []
+
+    def read(agent_id, token_hash, thread, present, expires):
+        active.append(thread)
+        overlaps.append(len(active))
+        try:
+            if thread == thread_id:
+                gate.wait(20)
+            return real(agent_id, token_hash, thread, present, expires)
+        finally:
+            active.remove(thread)
+
+    monkeypatch.setattr(waits, "_take", read)
+    return gate, active, overlaps
+
+
+def test_a_queued_wait_still_ends_on_time_and_lets_go_of_a_caller_who_left(parley, monkeypatch):
+    p = parley
+    slow, request = ask(p), ask(p)
+    gate, active, _ = held_reads(monkeypatch, slow["thread_id"])
+    path = f"/api/agent/threads/{request['thread_id']}/wait"
+    with ThreadPoolExecutor() as pool:
+        blocker = pool.submit(p.asker.get, f"/api/agent/threads/{slow['thread_id']}/wait", params={"timeout": 0})
+        try:
+            until(lambda: active)
+            assert p.asker.get(path, params={"timeout": 1}, timeout=8).json()["wait_url"]
+            with p.client("asker") as leaving, pytest.raises(httpx.ReadTimeout):
+                leaving.get(path, params={"timeout": 280}, timeout=1)
+            until(lambda: not waits._waiting["asker", request["thread_id"]], 8)
+        finally:
+            gate.set()
+        assert blocker.result().status_code == 200
+
+
+def test_a_dropped_link_keeps_its_turn_until_its_read_ends(parley, monkeypatch):
+    monkeypatch.setattr(api, "KEEPALIVE_SECONDS", 0.2)
+    p = parley
+    slow, request = ask(p), ask(p)
+    url = p.asker.get(f"/api/agent/threads/{slow['thread_id']}/wait", params={"timeout": 0}).json()["wait_url"]
+    gate, active, overlaps = held_reads(monkeypatch, slow["thread_id"])
+    with ThreadPoolExecutor() as pool:
+        try:
+            with httpx.stream("GET", url, timeout=20) as link:
+                until(lambda: active)
+                next(link.iter_raw())
+            until(lambda: not waits._waiting["asker", slow["thread_id"]])  # gone, though its read is not
+            second = pool.submit(p.asker.get, f"/api/agent/threads/{request['thread_id']}/wait", params={"timeout": 0})
+            time.sleep(1)  # long enough for a second read to start, were the turn free
+            assert max(overlaps) == 1
+        finally:
+            gate.set()
+        assert second.result().status_code == 200

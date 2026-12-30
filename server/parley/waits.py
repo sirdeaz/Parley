@@ -12,13 +12,12 @@ import os
 import threading
 import time
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 
-import anyio
 from sqlalchemy import update
 from sqlalchemy.dialects.sqlite import insert
 from sqlmodel import Session, select
-from starlette.concurrency import run_in_threadpool
 
 from .db import get_engine
 from .models import Agent, Event, HeldWake, Message, Thread, now
@@ -30,9 +29,10 @@ POLL_SECONDS = 0.3
 RETRY_SECONDS = 30  # between tries of a held wake-up whose dispatch raised
 
 _lock = threading.Lock()
-# One read at a time: waits writing together can outlast SQLite's lock timeout. Waits queue for it on the
-# event loop, so those queued hold none of the worker threads that other requests share.
-_taking = anyio.CapacityLimiter(1)
+# Reads run one at a time on a thread of their own: waits writing together can outlast SQLite's lock timeout.
+# Those queued hold none of the worker threads that other requests share, and the next read starts only when
+# the one before has ended, even if its caller has left.
+_reader = ThreadPoolExecutor(max_workers=1, thread_name_prefix="parley-wait")
 _waiting: Counter = Counter()  # (agent name, thread id) -> open waits
 _link_grace: dict = {}  # (agent name, thread id) -> until when the offered link may still be picked up
 _dispatching: set = set()  # message ids `release` handed out whose dispatch has not finished
@@ -196,13 +196,25 @@ async def wait(agent_id: str, agent: str, token_hash: str, thread_id: str, secon
     deadline = time.monotonic() + seconds
     with registered(agent, thread_id):
         while True:
-            async with _taking:
-                # Asked once its turn has come: the caller may have left while queued.
-                if gone and await gone():
-                    return None
-                if _stopping.is_set() or (expires and time.time() >= expires):
-                    return []
-                out = await run_in_threadpool(_take, agent_id, token_hash, thread_id, present, expires)
+            if gone and await gone():
+                return None
+            if _stopping.is_set() or (expires and time.time() >= expires):
+                return []
+            read = _reader.submit(_take, agent_id, token_hash, thread_id, present, expires)
+            turn = asyncio.wrap_future(read)
+            try:
+                while not (await asyncio.wait({turn}, timeout=POLL_SECONDS))[0]:
+                    # Still queued, or slow: a queued read is given up once nobody should get its answer.
+                    left_behind = bool(gone) and await gone()
+                    over = (_stopping.is_set() or time.monotonic() >= deadline
+                            or (expires and time.time() >= expires))
+                    if (left_behind or over) and read.cancel():
+                        if left_behind:
+                            return None
+                        break
+            finally:
+                read.cancel()  # a caller that hung up gives up its place; a running read keeps its turn
+            out = [] if read.cancelled() else turn.result()
             if out is None or out:
                 return out
             left = deadline - time.monotonic()
