@@ -11,11 +11,29 @@ const FILTERS: { id: "all" | ThreadStatus; label: string; tone?: "waiting" | "fa
   { id: "done", label: "Done" },
 ];
 
+const SORTS = [
+  { id: "updated_desc", label: "Latest activity" },
+  { id: "updated_asc", label: "Oldest activity" },
+  { id: "created_desc", label: "Newest started" },
+  { id: "created_asc", label: "Oldest started" },
+  { id: "messages_desc", label: "Most messages" },
+] as const;
+type SortId = (typeof SORTS)[number]["id"];
+
+const COMPARE: Record<SortId, (a: ThreadRow, b: ThreadRow) => number> = {
+  updated_desc: (a, b) => b.updated_at.localeCompare(a.updated_at),
+  updated_asc: (a, b) => a.updated_at.localeCompare(b.updated_at),
+  created_desc: (a, b) => b.created_at.localeCompare(a.created_at),
+  created_asc: (a, b) => a.created_at.localeCompare(b.created_at),
+  messages_desc: (a, b) => b.messages - a.messages || b.updated_at.localeCompare(a.updated_at),
+};
+
 export function Threads({ selected, onSelect, onOpenApprovals }:
   { selected: string | null; onSelect: (id: string | null) => void; onOpenApprovals: () => void }) {
   const [rows, setRows] = useState<ThreadRow[] | null>(null);
   const [status, setStatus] = useState<"all" | ThreadStatus>("all");
   const [agent, setAgent] = useState<string | null>(null);
+  const [sort, setSort] = useState<SortId>("updated_desc");
 
   const load = async () => { try { setRows(await api<ThreadRow[]>("/threads")); } catch { /* keep */ } };
   useEffect(() => {
@@ -26,7 +44,7 @@ export function Threads({ selected, onSelect, onOpenApprovals }:
 
   const all = rows ?? [];
   const agents = [...new Set(all.flatMap((r) => r.agents))].filter((a) => a !== "parley").sort();
-  const shown = all.filter((r) => (status === "all" || r.status === status) && (!agent || r.agents.includes(agent)));
+  const shown = all.filter((r) => (status === "all" || r.status === status) && (!agent || r.agents.includes(agent))).sort(COMPARE[sort]);
   const count = (s: "all" | ThreadStatus) => (s === "all" ? all.length : all.filter((r) => r.status === s).length);
 
   const list = (
@@ -40,6 +58,13 @@ export function Threads({ selected, onSelect, onOpenApprovals }:
             </button>
           ))}
         </div>
+        <label className="flex items-center gap-2 text-sm text-muted-foreground">
+          Sort by
+          <select value={sort} onChange={(e) => setSort(e.target.value as SortId)} aria-label="Sort threads"
+            className="rounded-md border border-border bg-transparent px-2 py-1 text-foreground">
+            {SORTS.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+          </select>
+        </label>
         {agents.length > 0 && (
           <div className="pl-pills" role="group" aria-label="Agent">
             {agents.map((a) => (
