@@ -140,4 +140,12 @@ describe("ThreadView", () => {
     const pos = (t: string) => screen.getByText(t).compareDocumentPosition(screen.getByText("task text"));
     expect(pos("result text") & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy(); // result comes before task
   });
+
+  it("indents a single reply under the message it answers", async () => {
+    mockThread(thread([msg("m1", null, "forge", "bosun", "task"), msg("m2", "m1", "bosun", "forge", "result")]));
+    const { container } = render(<ThreadView id="thr_1" onOpenApprovals={() => {}} />);
+    await screen.findByText("result text");
+    expect(container.querySelector(".pl-reply")).toHaveTextContent("result text");
+    expect(container.querySelector(".pl-reply")).not.toHaveTextContent("task text");
+  });
 });

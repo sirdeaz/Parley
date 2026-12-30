@@ -95,7 +95,7 @@ function Message({ m, onRetry, onOpenApprovals }: { m: ThreadMsg; onRetry: (id: 
   );
 }
 
-function Branch({ head, all, ctx }: { head: ThreadMsg; all: ThreadMsg[]; ctx: Ctx }) {
+function Branch({ head, all, ctx, depth }: { head: ThreadMsg; all: ThreadMsg[]; ctx: Ctx; depth: number }) {
   const [open, setOpen] = useState(true);
   const members = descendants(head, all);
   // as on the thread list: an undelivered notice does not mean the lane's work failed
@@ -110,7 +110,7 @@ function Branch({ head, all, ctx }: { head: ThreadMsg; all: ThreadMsg[]; ctx: Ct
         <span className="sum whitespace-nowrap">{members.length} msg{members.length > 1 ? "s" : ""}
           {failed ? <StatusChip status="failed" small /> : waiting ? <StatusChip status="waiting_approval" small /> : null}</span>
       </button>
-      <div className="pl-branch-body"><Nodes list={[head]} all={all} ctx={ctx} /></div>
+      <div className="pl-branch-body"><Nodes list={[head]} all={all} ctx={ctx} depth={depth} /></div>
     </div>
   );
 }
@@ -123,7 +123,9 @@ function descendants(m: ThreadMsg, all: ThreadMsg[]): ThreadMsg[] {
 }
 
 /** One message, then its replies: a single reply continues in line, several replies split into lanes. */
-function Nodes({ list, all, ctx }: { list: ThreadMsg[]; all: ThreadMsg[]; ctx: Ctx }) {
+const MAX_INDENT = 3; // deeper replies stay in line so a long back-and-forth does not squeeze against the edge
+
+function Nodes({ list, all, ctx, depth = 0 }: { list: ThreadMsg[]; all: ThreadMsg[]; ctx: Ctx; depth?: number }) {
   return (
     <>
       {list.map((m) => {
@@ -131,11 +133,13 @@ function Nodes({ list, all, ctx }: { list: ThreadMsg[]; all: ThreadMsg[]; ctx: C
         return (
           <div key={m.id}>
             <Message m={m} onRetry={ctx.onRetry} onOpenApprovals={ctx.onOpenApprovals} />
-            {kids.length === 1 && <Nodes list={kids} all={all} ctx={ctx} />}
+            {kids.length === 1 && (depth < MAX_INDENT
+              ? <div className="pl-reply"><Nodes list={kids} all={all} ctx={ctx} depth={depth + 1} /></div>
+              : <Nodes list={kids} all={all} ctx={ctx} depth={depth} />)}
             {kids.length > 1 && (
               <>
                 <div className="pl-fork"><Icon name="branch" />Split into {kids.length} branches</div>
-                {kids.map((k) => <Branch key={k.id} head={k} all={all} ctx={ctx} />)}
+                {kids.map((k) => <Branch key={k.id} head={k} all={all} ctx={ctx} depth={depth} />)}
               </>
             )}
           </div>
