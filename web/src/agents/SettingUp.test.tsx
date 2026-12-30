@@ -21,6 +21,7 @@ describe("the waiting rule in setup", () => {
     await openByHand();
     expect(screen.getByText(shortWaitRule)).toBeVisible();
     expect(screen.getByText(waitRule)).not.toBeVisible();
+    expect(screen.getByLabelText("OpenAI Dots instruction")).not.toBeVisible();
     await userEvent.click(screen.getByText("Exact waiting rule (optional)"));
     expect(screen.getByText(waitRule)).toBeVisible();
     expect(screen.getByText(httpWaitRule(window.location.origin))).toBeVisible();
