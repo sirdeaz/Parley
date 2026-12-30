@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, type Me } from "./api";
 import { Approvals } from "./approvals/Approvals";
 import { Agents } from "./agents/Agents";
@@ -82,6 +82,13 @@ export function Shell({ me, insecure, onSignedOut }: { me: Me; insecure: boolean
   const [thread, setThread] = useState<string | null>(null);
   const onCount = useCallback((n: number) => setWaiting(n), []);
 
+  // Page Down and Space scroll whatever holds focus, and the page itself no longer scrolls on desktop.
+  const main = useRef<HTMLElement>(null);
+  useEffect(() => {
+    // A screen may already have put focus on a part of itself.
+    if (!main.current?.contains(document.activeElement)) main.current?.focus({ preventScroll: true });
+  }, [tab]);
+
   async function signOut() {
     await api("/auth/logout", { method: "POST" });
     onSignedOut();
@@ -100,9 +107,9 @@ export function Shell({ me, insecure, onSignedOut }: { me: Me; insecure: boolean
   const badge = (id: Tab) => (id === "approvals" && waiting > 0 ? <span className="pl-count pl-count-waiting">{waiting}</span> : null);
 
   return (
-    <div className="flex flex-1 flex-col bg-background text-foreground lg:grid lg:grid-cols-[var(--sidebar-width)_1fr]">
+    <div className="flex flex-1 flex-col bg-background text-foreground lg:grid lg:min-h-0 lg:grid-cols-[var(--sidebar-width)_1fr] lg:grid-rows-[minmax(0,1fr)]" data-shell>
       {/* Desktop sidebar (>= 1024px) */}
-      <aside className="pl-side hidden lg:flex">
+      <aside className="pl-side hidden lg:flex lg:overflow-y-auto lg:[&>*]:shrink-0">
         <div className="mb-2 px-2 pb-3"><Logo /></div>
         {SIDE.filter((t) => t.id !== "users" || me.is_owner).map((t) => (
           <button key={t.id} type="button" className={`pl-nav ${tab === t.id ? "on" : ""}`} aria-current={tab === t.id ? "page" : undefined} onClick={() => setTab(t.id)}>
@@ -115,13 +122,16 @@ export function Shell({ me, insecure, onSignedOut }: { me: Me; insecure: boolean
         </div>
       </aside>
 
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex min-w-0 flex-1 flex-col lg:min-h-0">
         {insecure && (
           <div role="status" className="border-b border-status-failed bg-status-failed-soft px-4 py-2 text-body-sm">
             <b>Not secure.</b> This server is on plain HTTP, so your sign-in cookie can be read on the network. Use it only for testing.
           </div>
         )}
-        <main className={`w-full flex-1 ${tab === "threads" ? "" : "mx-auto max-w-3xl"} pb-[calc(var(--tabbar-height)+env(safe-area-inset-bottom)+16px)] lg:pb-8 lg:pt-4`}>{screen}</main>
+        {/* Keyed so that each screen starts at its top. The scroller is full width, so the wheel also works beside the column. */}
+        <main key={tab} ref={main} tabIndex={-1} className={`w-full flex-1 outline-none pb-[calc(var(--tabbar-height)+env(safe-area-inset-bottom)+16px)] lg:min-h-0 ${tab === "threads" ? "lg:pb-0" : "lg:overflow-y-auto lg:pb-8 lg:pt-4"}`}>
+          <div className={tab === "threads" ? "lg:h-full" : "mx-auto max-w-3xl"}>{screen}</div>
+        </main>
       </div>
 
       {/* Phone tab bar (< 1024px) */}
