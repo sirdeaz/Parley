@@ -27,7 +27,8 @@ function AuthShell({ children, insecure }: { children: React.ReactNode; insecure
 
 export function App() {
   // Outside the screens, so switching or signing in never remounts it.
-  return <div className="flex min-h-dvh flex-col"><UpdateNotice /><Screens /></div>;
+  // On desktop the signed-in app is exactly one window high, so its panes scroll and the page does not.
+  return <div className="flex min-h-dvh flex-col lg:has-[[data-shell]]:h-dvh"><UpdateNotice /><Screens /></div>;
 }
 
 function Screens() {

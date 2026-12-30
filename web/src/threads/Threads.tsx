@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, type ThreadRow, type ThreadStatus } from "../api";
 import { Avatar, Route, StatusChip, ago } from "../parts";
 import { ThreadView } from "./ThreadView";
@@ -42,13 +42,18 @@ export function Threads({ selected, onSelect, onOpenApprovals }:
     return () => clearInterval(i);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // So that Page Down and Space scroll the conversation that was just opened, not the list beside it.
+  const conversation = useRef<HTMLDivElement>(null);
+  const focusConversation = () => conversation.current?.focus({ preventScroll: true });
+  useEffect(() => { if (selected) focusConversation(); }, [selected]);
+
   const all = rows ?? [];
   const agents = [...new Set(all.flatMap((r) => r.agents))].filter((a) => a !== "parley").sort();
   const shown = all.filter((r) => (status === "all" || r.status === status) && (!agent || r.agents.includes(agent))).sort(COMPARE[sort]);
   const count = (s: "all" | ThreadStatus) => (s === "all" ? all.length : all.filter((r) => r.status === s).length);
 
   const list = (
-    <div className={`flex min-w-0 flex-col ${selected ? "hidden lg:flex" : ""}`}>
+    <div className={`flex min-w-0 flex-col lg:overflow-y-auto lg:pt-4 ${selected ? "hidden lg:flex" : ""}`}>
       <div className="pl-appbar"><div className="grow"><h1 className="m-0 text-display">Threads</h1></div></div>
       <div className="flex flex-col gap-3 px-4 pb-4">
         <div className="pl-pills" role="group" aria-label="Status">
@@ -81,7 +86,7 @@ export function Threads({ selected, onSelect, onOpenApprovals }:
           <div className="pl-list">
             {shown.map((t) => (
               <a key={t.id} href={`#${t.id}`} className={`pl-li ${t.waiting ? "attn" : t.failed ? "attn-failed" : ""} ${selected === t.id ? "sel" : ""}`}
-                aria-current={selected === t.id ? "true" : undefined} onClick={(e) => { e.preventDefault(); onSelect(t.id); }}>
+                aria-current={selected === t.id ? "true" : undefined} onClick={(e) => { e.preventDefault(); onSelect(t.id); focusConversation(); }}>
                 <div className="main">
                   <Route from={t.from} to={t.to} />
                   <div className="t">{t.subject}</div>
@@ -97,9 +102,9 @@ export function Threads({ selected, onSelect, onOpenApprovals }:
   );
 
   return (
-    <div className="lg:grid lg:grid-cols-[var(--list-pane-width)_1fr] lg:items-start">
+    <div className="lg:grid lg:h-full lg:grid-cols-[var(--list-pane-width)_1fr] lg:grid-rows-[minmax(0,1fr)]">
       {list}
-      <div className={`${selected ? "" : "hidden lg:block"} min-w-0 lg:border-l lg:border-border lg:min-h-[calc(100dvh-2rem)]`}>
+      <div ref={conversation} tabIndex={-1} className={`${selected ? "" : "hidden lg:block"} min-w-0 outline-none lg:overflow-y-auto lg:border-l lg:border-border lg:pt-4`}>
         {selected ? <ThreadView id={selected} onBack={() => onSelect(null)} onOpenApprovals={onOpenApprovals} onChanged={load} />
           : <p className="p-8 text-sm text-muted-foreground">Select a thread to read it.</p>}
       </div>
