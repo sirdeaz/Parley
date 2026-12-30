@@ -14,6 +14,7 @@ import time
 from collections import Counter
 from contextlib import contextmanager
 
+import anyio
 from sqlalchemy import update
 from sqlalchemy.dialects.sqlite import insert
 from sqlmodel import Session, select
@@ -29,7 +30,9 @@ POLL_SECONDS = 0.3
 RETRY_SECONDS = 30  # between tries of a held wake-up whose dispatch raised
 
 _lock = threading.Lock()
-_taking = threading.Lock()  # one read at a time: waits writing together can outlast SQLite's lock timeout
+# One read at a time: waits writing together can outlast SQLite's lock timeout. Waits queue for it on the
+# event loop, so those queued hold none of the worker threads that other requests share.
+_taking = anyio.CapacityLimiter(1)
 _waiting: Counter = Counter()  # (agent name, thread id) -> open waits
 _link_grace: dict = {}  # (agent name, thread id) -> until when the offered link may still be picked up
 _dispatching: set = set()  # message ids `release` handed out whose dispatch has not finished
@@ -86,8 +89,9 @@ def hold(s: Session, m: Message, notified: list = ()) -> bool:
 
 def remember(s: Session, m: Message, notified: list) -> None:
     """Keep what has taken a held wake-up as it happens, so a dispatch that raises later repeats none."""
-    s.exec(update(HeldWake).where(HeldWake.message_id == m.id).values(notified=json.dumps(list(notified))))
-    s.commit()
+    if s.get(HeldWake, m.id):  # an ordinary send writes nothing here: a failed write would cut it short
+        s.exec(update(HeldWake).where(HeldWake.message_id == m.id).values(notified=json.dumps(list(notified))))
+        s.commit()
 
 
 def notified(s: Session, m: Message) -> list:
@@ -159,7 +163,7 @@ def _take(agent_id: str, token_hash: str, thread_id: str, present, expires: floa
 
     A message not yet delivered now owes a wake-up unless the agent acknowledges it in time. One whose
     wake-up already went out owes no second one."""
-    with _taking, Session(get_engine()) as s:
+    with Session(get_engine()) as s:
         agent = s.get(Agent, agent_id)
         if not agent or agent.revoked or agent.token_hash != token_hash:
             return None
@@ -192,11 +196,13 @@ async def wait(agent_id: str, agent: str, token_hash: str, thread_id: str, secon
     deadline = time.monotonic() + seconds
     with registered(agent, thread_id):
         while True:
-            if gone and await gone():
-                return None
-            if _stopping.is_set() or (expires and time.time() >= expires):
-                return []
-            out = await run_in_threadpool(_take, agent_id, token_hash, thread_id, present, expires)
+            async with _taking:
+                # Asked once its turn has come: the caller may have left while queued.
+                if gone and await gone():
+                    return None
+                if _stopping.is_set() or (expires and time.time() >= expires):
+                    return []
+                out = await run_in_threadpool(_take, agent_id, token_hash, thread_id, present, expires)
             if out is None or out:
                 return out
             left = deadline - time.monotonic()

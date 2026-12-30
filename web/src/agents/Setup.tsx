@@ -3,7 +3,7 @@ import { api, ApiError, type Agent } from "../api";
 import { Icon } from "../icons";
 import { Alert, Button, CopyFailed, Field, Note, Secret, useCopy } from "../ui";
 import { TemplatePicker } from "./TemplatePicker";
-import { templates, initialHermes, hermesEndpoint, hermesRouteCommand, hermesSetupPrompt, httpBase, infinitaryInboxPrompt, infinitaryReceiverCommand, infinitaryNoteCommand, infinitarySetupPrompt, claudeMcpCommand, claudeSetupPrompt, claudeInboxPrompt, claudeLoopPrompt, dotsMcpUrl, dotsSetupPrompt, dotsMonitorPrompt, dotsManualPrompt, closeRule, waitRule, httpWaitRule, replyCheckPrompt,
+import { templates, initialHermes, hermesEndpoint, hermesRouteCommand, hermesSetupPrompt, httpBase, infinitaryInboxPrompt, infinitaryReceiverCommand, infinitaryNoteCommand, infinitarySetupPrompt, claudeMcpCommand, claudeSetupPrompt, claudeInboxPrompt, claudeLoopPrompt, dotsMcpUrl, dotsSetupPrompt, dotsMonitorPrompt, dotsManualPrompt, closeRule, waitRule, httpWaitRule, shortWaitRule, replyCheckPrompt,
   type TemplateId, type HermesInputs, type HermesTopology, type ConnectionChoices } from "./templates";
 
 export type Creds = { token: string; webhook_secret: string };
@@ -55,10 +55,10 @@ function Choice<T extends string>({ label, value, options, onChange }: { label: 
   );
 }
 
-function Examples({ children }: { children: React.ReactNode }) {
+function Examples({ title = "Ready-made examples", children }: { title?: string; children: React.ReactNode }) {
   return (
     <details className="rounded-md border border-border px-3 py-2">
-      <summary className="cursor-pointer text-body-sm font-medium text-primary">Ready-made examples</summary>
+      <summary className="cursor-pointer text-body-sm font-medium text-primary">{title}</summary>
       <div className="flex flex-col gap-2 pt-2.5">{children}</div>
     </details>
   );
@@ -325,9 +325,13 @@ export function Setup({ agent, creds, owner, isNew, initialTemplate = "manual", 
           </>
         )}
         {(!guided || advanced) && <>
-          <div className="pl-cap">{guided ? "The prompts in this guide already include this rule. Add it yourself only if you set the agent up another way."
-            : "Add this to the agent's instructions, so an answer comes back to the chat that asked."}</div>
-          <Snippet label="waiting rule" text={tools === "api" ? httpWaitRule(parleyUrl) : waitRule} />
+          <div className="pl-cap">{guided ? "The prompts in this guide already tell the agent to wait for answers. There is nothing to add."
+            : "Add this line to the agent's instructions, so an answer comes back to the chat that asked."}</div>
+          {!guided && <Snippet label="waiting instruction" text={shortWaitRule} />}
+          <Examples title="Exact waiting rule (optional)">
+            <div className="pl-cap">For an agent set up another way, or one that does not wait with the line alone.</div>
+            <Snippet label="waiting rule" text={tools === "api" ? httpWaitRule(parleyUrl) : waitRule} />
+          </Examples>
         </>}
         {(!guided || advanced) && <Examples>
           <div className="pl-cap">Hermes: add to <span className="font-mono">config.yaml</span>, then restart its gateway.</div>

@@ -45,6 +45,9 @@ export function hermesEndpoint(input: HermesInputs): { url: string; error: null 
 export const closeRule = "Once a thread you started has given you what you asked for, mark it done with set_thread_status. " +
   "Leave a thread another agent started for that agent to close.";
 
+/** What a person adds by hand; sending a request already answers with how to wait. */
+export const shortWaitRule = "When you ask another agent something, wait for the answer in this chat before ending your turn.";
+
 /** Beside `closeRule`: without it an answer wakes the agent somewhere else, often in a new chat. */
 export const waitRule = "When you send a request and the answer belongs in this chat, call wait_for_reply with its thread_id before " +
   "ending your turn, with a shorter timeout_seconds if your tool calls time out before 280 seconds. If it returns a " +

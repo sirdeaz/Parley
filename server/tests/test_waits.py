@@ -837,10 +837,50 @@ def test_waits_taking_one_reply_at_once_all_get_it_and_note_it_once(parley):
         time.sleep(0.25)  # how long each write holds the database: 30 of them outlast SQLite's 5 s
 
     event.listen(db.get_engine(), "commit", busy_machine)
-    with ThreadPoolExecutor(30) as pool:
-        takes = [pool.submit(waits._take, agent.id, agent.token_hash, request["thread_id"], lambda m, s: m.id, None)
-                 for _ in range(30)]
-        assert [take.result() for take in takes] == [[message_id]] * 30
+
+    async def thirty_waits():
+        return await asyncio.gather(*(waits.wait(agent.id, agent.name, agent.token_hash, request["thread_id"], 0,
+                                                 lambda m, s: m.id) for _ in range(30)))
+
+    assert asyncio.run(thirty_waits()) == [[message_id]] * 30
     with Session(db.get_engine()) as s:
         noted = s.exec(select(Event).where(Event.kind == "delivery.waited", Event.message_id == message_id)).all()
     assert len(noted) == 1
+
+
+def test_queued_waits_leave_the_shared_workers_to_other_requests(parley, monkeypatch):
+    """Parley's endpoints share 40 worker threads: waits queued for the database must not hold them."""
+    p = parley
+    request = ask(p)
+    real, gate = waits._take, threading.Event()
+
+    def slow_database(*args):
+        gate.wait(20)
+        return real(*args)
+
+    monkeypatch.setattr(waits, "_take", slow_database)
+    with ThreadPoolExecutor(45) as pool, p.client("asker", limits=httpx.Limits(max_connections=50)) as many:
+        futures = [pool.submit(many.get, f"/api/agent/threads/{request['thread_id']}/wait", params={"timeout": 1})
+                   for _ in range(45)]
+        try:
+            until(lambda: waits._waiting["asker", request["thread_id"]] == 45)
+            assert p.helper.get("/api/agent/inbox", timeout=8).status_code == 200
+        finally:
+            gate.set()
+        assert all(f.result().status_code == 200 for f in futures)
+
+
+def test_an_ordinary_send_writes_nothing_about_held_wake_ups(parley, monkeypatch):
+    """A write that fails there would stop the webhook after an event, with nothing to send it again."""
+    p = parley
+    subscribe("sub_1")
+    monkeypatch.setattr(dots, "post", lambda sub, event_id, payload: (200, None))
+    message_id = stored_reply(ask(p))
+
+    def no_such_write(conn, cursor, statement, parameters, context, executemany):
+        if statement.lstrip().upper().startswith("UPDATE HELDWAKE"):
+            raise RuntimeError("database is locked")
+
+    event.listen(db.get_engine(), "before_cursor_execute", no_such_write)
+    deliver(message_id)
+    assert p.woken == [message_id]
