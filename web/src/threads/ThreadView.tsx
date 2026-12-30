@@ -14,6 +14,12 @@ function text(m: ThreadMsg): string {
   return m.intent;
 }
 
+// When a payload has both a summary and a longer text, show the text in full below the summary.
+function fullText(m: ThreadMsg): string | null {
+  const s = m.payload.summary, t = m.payload.text;
+  return typeof s === "string" && s && typeof t === "string" && t && t !== s ? t : null;
+}
+
 function extra(m: ThreadMsg): [string, string][] {
   return Object.entries(m.payload).filter(([k]) => !["summary", "text", "message", "title"].includes(k))
     .map(([k, v]) => [k, typeof v === "string" ? v : JSON.stringify(v)]);
@@ -62,13 +68,15 @@ function SystemNote({ m, onRetry, onOpenApprovals }: { m: ThreadMsg; onRetry: (i
 function Message({ m, onRetry, onOpenApprovals }: { m: ThreadMsg; onRetry: (id: string) => void; onOpenApprovals: () => void }) {
   if (m.from === SYSTEM) return <SystemNote m={m} onRetry={onRetry} onOpenApprovals={onOpenApprovals} />;
   const lines = extra(m);
+  const full = fullText(m);
   return (
     <>
       <div className="pl-msg">
         <Avatar name={m.from} />
         <div>
           <div className="pl-msg-head"><b>{m.from}</b><span className="to">→ {m.to}</span><span className="pl-cap">{hhmm(m.created_at)}</span></div>
-          <div className="pl-msg-body">{text(m)}</div>
+          <div className={full ? "pl-msg-body font-semibold" : "pl-msg-body"}>{text(m)}</div>
+          {full && <div className="pl-msg-body" style={{ whiteSpace: "pre-wrap" }}>{full}</div>}
           {lines.length > 0 && <div className="pl-payload mt-2">{lines.map(([k, v]) => <div key={k}><span className="k">{k}: </span>{v}</div>)}</div>}
           <div className="mt-2"><Attachments items={m.attachments} /></div>
         </div>
