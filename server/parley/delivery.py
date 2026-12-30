@@ -74,24 +74,28 @@ def deliver(message_id: str, client: httpx.Client | None = None) -> None:
                 return
             took = waits.notified(s, m)  # subscriptions that had it before an earlier hold
             if agent and not agent.revoked:
-                took = dots.notify(agent.id, m, retries(s), backoff, took, hold=lambda done: waits.hold(s, m, done))
-            if took is None:  # a wait began before all events went out
+                took = dots.notify(agent.id, m, retries(s), backoff, took, hold=lambda done: waits.hold(s, m, done),
+                                   accepted=lambda done: waits.remember(s, m, done))
+            if took is None:  # a wait began, or the message was handled, before all events went out
                 return
-            if not agent or not agent.webhook_url:  # no webhook: it reads its inbox
+
+            def inbox_only():  # no webhook: it reads its inbox
                 if took:
                     m.delivered_at = now()
                 waits.discharge(s, m)
                 s.commit()
+
+            if not agent or not agent.webhook_url:
+                inbox_only()
                 return
             body = json.dumps(_payload(m)).encode()
             n_retries = retries(s)
             for attempt in range(1, n_retries + 2):
-                if waits.hold(s, m, took):  # a wait that began meanwhile takes over
+                if waits.hold(s, m, took):
                     return
-                s.refresh(agent)
-                if agent.revoked:  # access ended while the wake-up was held or retrying
-                    waits.discharge(s, m)
-                    s.commit()
+                s.refresh(agent)  # access or the webhook may have gone while the wake-up was held or retrying
+                if agent.revoked or not agent.webhook_url:
+                    inbox_only()
                     return
                 ts = str(int(time.time()))
                 try:
@@ -108,14 +112,13 @@ def deliver(message_id: str, client: httpx.Client | None = None) -> None:
                     s.commit()
                     if attempt <= n_retries:
                         time.sleep(backoff(attempt))
+            if waits.hold(s, m, took):  # handled or waited for during the last attempt: no failure to report
+                return
             if m.sender == SYSTEM_SENDER:  # a note about an undelivered note would never end
                 waits.discharge(s, m)
+                m.state = "failed"
+                _log(s, "delivery.note_failed", m, attempts=m.attempts)
                 s.commit()
-                s.refresh(m)
-                if m.state == "pending":  # not read from the inbox while we were retrying
-                    m.state = "failed"
-                    _log(s, "delivery.note_failed", m, attempts=m.attempts)
-                    s.commit()
                 return
             m.state = "failed"
             waits.discharge(s, m)

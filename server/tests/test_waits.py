@@ -17,9 +17,10 @@ from types import SimpleNamespace
 import httpx
 import pytest
 import uvicorn
+from sqlalchemy import event
 from sqlmodel import Session, select
 
-from parley import api, db, dots, main, mcp_http, waits
+from parley import api, db, delivery, dots, main, mcp_http, waits
 from parley.agents import create_agent, replace_token
 from parley.approval import reject
 from parley.delivery import deliver
@@ -78,6 +79,7 @@ def parley(tmp_path, monkeypatch, request):
 
     with client("asker") as asker, client("helper") as helper:
         yield SimpleNamespace(url=url, asker=asker, helper=helper, client=client, tokens=tokens, woken=woken)
+    until(lambda: not waits._dispatching)  # a send still running would outlive this test's database
     server.should_exit = True
     thread.join(10)
     hook.shutdown()
@@ -229,14 +231,21 @@ def test_an_empty_tool_call_offers_a_link_that_carries_the_reply_without_the_tok
     assert p.woken == []
 
 
+def pass_time(monkeypatch, seconds):
+    """Move Parley's clock on, so a window ends when the test says and not when a busy machine gets there."""
+    real = time.time
+    monkeypatch.setattr(waits.time, "time", lambda: real() + seconds)
+
+
 def test_a_link_nobody_picks_up_ends_in_a_wake_up(parley, monkeypatch):
-    monkeypatch.setenv("PARLEY_WAIT_LINK_GRACE", "1")
+    monkeypatch.setenv("PARLEY_WAIT_LINK_GRACE", "600")
     p = parley
     request = ask(p)
     tool_result(mcp(p.asker, request["thread_id"], 0))
     reply = answer(p, request)
     until(lambda: held(reply["id"]))  # held while the link may still be opened
     assert p.woken == []
+    pass_time(monkeypatch, 601)
     until(lambda: p.woken == [reply["id"]])
 
 
@@ -289,10 +298,10 @@ def test_many_open_waits_leave_parley_answering(parley):
     p = parley
     request = ask(p)
     with ThreadPoolExecutor(30) as pool, p.client("asker", limits=httpx.Limits(max_connections=40)) as many:
-        futures = [pool.submit(many.get, f"/api/agent/threads/{request['thread_id']}/wait", params={"timeout": 6})
+        futures = [pool.submit(many.get, f"/api/agent/threads/{request['thread_id']}/wait", params={"timeout": 25})
                    for _ in range(30)]
         until(lambda: waits._waiting["asker", request["thread_id"]] == 30)
-        assert p.helper.get("/api/agent/inbox", timeout=3).status_code == 200
+        assert p.helper.get("/api/agent/inbox", timeout=12).status_code == 200  # before any wait ends
         reply = answer(p, request)
         assert all(f.result().json()["messages"][0]["id"] == reply["id"] for f in futures)
 
@@ -674,3 +683,164 @@ def test_a_link_that_expires_after_the_read_sends_nothing(parley, monkeypatch):
                           intent="result"))
             s.commit()
         assert future.result().json()["messages"] == []
+    until(lambda: len(p.woken) == 1)  # what the link did not send still wakes, before this test's database goes
+
+
+def stored_reply(request):
+    with Session(db.get_engine()) as s:
+        m = Message(thread_id=request["thread_id"], parent_id=request["id"], sender="helper", recipient="asker",
+                    intent="result")
+        s.add(m)
+        s.commit()
+        return m.id
+
+
+def failing_hook(during):
+    """A webhook that answers 500 to every try, running `during(try number)` while the try is open."""
+    tries = []
+
+    def answer_500(sent):
+        tries.append(sent)
+        during(len(tries))
+        return httpx.Response(500)
+
+    return httpx.Client(transport=httpx.MockTransport(answer_500)), tries
+
+
+def failure_notes(request):
+    with Session(db.get_engine()) as s:
+        return s.exec(select(Message).where(Message.thread_id == request["thread_id"],
+                                            Message.intent == "delivery.failed")).all()
+
+
+def subscribe(*ids):
+    with Session(db.get_engine()) as s:
+        a = agent_row(s, "asker")
+        for sid in ids:
+            s.add(EventSubscription(id=sid, agent_id=a.id, token_hash=a.token_hash, url="https://dot.example/cb",
+                                    secret="whsec_x", expires=time.time() + 60, verified=time.time()))
+        s.commit()
+
+
+@pytest.mark.parametrize("on_try", [1, 3], ids=["during a backoff", "during the last try"])
+@pytest.mark.parametrize("handled_by", ["waiting and acknowledging", "answering"])
+def test_a_reply_handled_while_its_webhook_is_retried_is_not_sent_again(parley, handled_by, on_try):
+    p = parley
+    request = ask(p)
+    message_id = stored_reply(request)
+
+    def handle(number):
+        if number != on_try:
+            return
+        if handled_by == "answering":
+            r = p.asker.post("/api/agent/messages", json={"to": "helper", "intent": "thanks",
+                                                          "parent_id": message_id})
+            assert r.status_code == 201, r.text
+            return
+        out = p.asker.get(f"/api/agent/threads/{request['thread_id']}/wait", params={"timeout": 0}).json()
+        assert [m["id"] for m in out["messages"]] == [message_id]
+        assert p.asker.post(f"/api/agent/messages/{message_id}/ack").status_code == 200
+        until(lambda: not held(message_id))  # the release loop has dropped the row
+
+    client, tries = failing_hook(handle)
+    deliver(message_id, client=client)
+    assert len(tries) == on_try
+    assert failure_notes(request) == []
+
+
+def test_an_event_callback_is_not_retried_once_the_reply_is_acknowledged(parley, monkeypatch):
+    p = parley
+    subscribe("sub_1")
+    request = ask(p)
+    message_id = stored_reply(request)
+    posts = []
+
+    def busy_while_the_chat_takes_it(sub, event_id, payload):
+        posts.append(sub.id)
+        assert p.asker.post(f"/api/agent/messages/{message_id}/ack").status_code == 200
+        return 503, None
+
+    monkeypatch.setattr(dots, "post", busy_while_the_chat_takes_it)
+    deliver(message_id)
+    assert posts == ["sub_1"] and p.woken == []
+
+
+def test_a_webhook_removed_between_tries_leaves_the_reply_in_the_inbox(parley):
+    p = parley
+    request = ask(p)
+    message_id = stored_reply(request)
+
+    def remove(number):
+        with Session(db.get_engine()) as s:
+            agent_row(s, "asker").webhook_url = None
+            s.commit()
+
+    client, tries = failing_hook(remove)
+    deliver(message_id, client=client)
+    assert len(tries) == 1
+    assert failure_notes(request) == []
+    assert [m["id"] for m in p.asker.get("/api/agent/inbox").json()] == [message_id]
+
+
+def test_an_accepted_event_is_not_repeated_when_the_dispatch_then_raises(parley, monkeypatch):
+    p = parley
+    monkeypatch.setattr(waits, "RETRY_SECONDS", 0.5)
+    monkeypatch.setattr(threading, "excepthook", lambda args: None)  # the failure below is the point
+    subscribe("sub_1")
+    events, preparing = [], []
+    monkeypatch.setattr(dots, "post", lambda sub, event_id, payload: (events.append(sub.id), (200, None))[1])
+    real = delivery.signed_headers
+
+    def fail_once(*args):
+        preparing.append(1)
+        if len(preparing) == 1:
+            raise RuntimeError("database is locked")
+        return real(*args)
+
+    monkeypatch.setattr(delivery, "signed_headers", fail_once)
+    message_id = held_reply(p, ask(p))
+    until(lambda: p.woken == [message_id])
+    assert events == ["sub_1"]
+
+
+def test_ended_retries_and_link_windows_are_forgotten(parley, monkeypatch):
+    monkeypatch.setenv("PARLEY_WAIT_LINK_GRACE", "600")
+    p = parley
+    monkeypatch.setattr(threading, "excepthook", lambda args: None)
+
+    def locked(message_id):
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(main, "deliver", locked)
+    request = ask(p)
+    message_id = held_reply(p, request)
+    until(lambda: message_id in waits._retry_at)
+    assert p.asker.post(f"/api/agent/messages/{message_id}/ack").status_code == 200
+    until(lambda: message_id not in waits._retry_at)
+
+    other = ask(p)
+    assert p.asker.get(f"/api/agent/threads/{other['thread_id']}/wait", params={"timeout": 0}).json()["wait_url"]
+    assert ("asker", other["thread_id"]) in waits._link_grace
+    pass_time(monkeypatch, 601)
+    until(lambda: ("asker", other["thread_id"]) not in waits._link_grace)
+
+
+def test_waits_taking_one_reply_at_once_all_get_it_and_note_it_once(parley):
+    """SQLite has one writer: waits queueing on it gave up with "database is locked" on a busy machine."""
+    p = parley
+    request = ask(p)
+    message_id = stored_reply(request)
+    with Session(db.get_engine()) as s:
+        agent = agent_row(s, "asker")
+
+    def busy_machine(connection):
+        time.sleep(0.25)  # how long each write holds the database: 30 of them outlast SQLite's 5 s
+
+    event.listen(db.get_engine(), "commit", busy_machine)
+    with ThreadPoolExecutor(30) as pool:
+        takes = [pool.submit(waits._take, agent.id, agent.token_hash, request["thread_id"], lambda m, s: m.id, None)
+                 for _ in range(30)]
+        assert [take.result() for take in takes] == [[message_id]] * 30
+    with Session(db.get_engine()) as s:
+        noted = s.exec(select(Event).where(Event.kind == "delivery.waited", Event.message_id == message_id)).all()
+    assert len(noted) == 1

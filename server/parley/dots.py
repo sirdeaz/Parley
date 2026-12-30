@@ -119,11 +119,12 @@ def rpc(agent_id, token_hash, method, params):
         return {"result": {"id": sid, "refreshBefore": expires, "cursor": None, "truncated": False}}
 
 
-def notify(agent_id, message, retries, backoff, took=(), hold=lambda done: False):
+def notify(agent_id, message, retries, backoff, took=(), hold=lambda done: False, accepted=lambda done: None):
     """Best-effort wake-ups. The inbox remains authoritative even if a callback fails.
 
     `took` are subscriptions that already have the event. `hold` is asked before every attempt, with all
-    that have it by then. None when it said to wait, else the ids of all that took it."""
+    that have it by then, and `accepted` told as each one takes it. None when `hold` said no, else the ids of all
+    that took it."""
     event = {"name": NAME, "eventId": message.id, "cursor": None,
              "timestamp": message.created_at.replace(tzinfo=timezone.utc).isoformat(),
              "data": {"message_id": message.id, "thread_id": message.thread_id}}
@@ -159,6 +160,7 @@ def notify(agent_id, message, retries, backoff, took=(), hold=lambda done: False
                         s.commit()
             if 200 <= status < 300:
                 took.append(sid)
+                accepted(took)
             if status < 500 and status not in (408, 429):
                 break
             if attempt < retries:

@@ -29,6 +29,7 @@ POLL_SECONDS = 0.3
 RETRY_SECONDS = 30  # between tries of a held wake-up whose dispatch raised
 
 _lock = threading.Lock()
+_taking = threading.Lock()  # one read at a time: waits writing together can outlast SQLite's lock timeout
 _waiting: Counter = Counter()  # (agent name, thread id) -> open waits
 _link_grace: dict = {}  # (agent name, thread id) -> until when the offered link may still be picked up
 _dispatching: set = set()  # message ids `release` handed out whose dispatch has not finished
@@ -65,8 +66,14 @@ def registered(agent: str, thread_id: str):
 
 
 def hold(s: Session, m: Message, notified: list = ()) -> bool:
-    """For delivery: True when this wake-up must not be sent now; `release` sends it if that changes.
+    """For delivery: True when this wake-up must not be sent now. Either the agent has handled the message,
+    and nothing is owed, or a wait has it, and `release` sends it if that wait is lost.
     `notified` are the event subscriptions that already took it, which the later send leaves out."""
+    s.refresh(m)  # the agent may have handled it since the last look
+    if not unread(m) or _answered(s, m):
+        discharge(s, m)
+        s.commit()
+        return True
     held = s.get(HeldWake, m.id)
     if waiting(m.recipient, m.thread_id) or (held and held.until > time.time()):
         s.exec(insert(HeldWake).values(message_id=m.id, until=0).on_conflict_do_nothing())
@@ -75,6 +82,12 @@ def hold(s: Session, m: Message, notified: list = ()) -> bool:
         s.commit()
         return True
     return False
+
+
+def remember(s: Session, m: Message, notified: list) -> None:
+    """Keep what has taken a held wake-up as it happens, so a dispatch that raises later repeats none."""
+    s.exec(update(HeldWake).where(HeldWake.message_id == m.id).values(notified=json.dumps(list(notified))))
+    s.commit()
 
 
 def notified(s: Session, m: Message) -> list:
@@ -104,7 +117,10 @@ def release() -> list[str]:
     stay until delivery discharges them, so a restart in between sends them again."""
     due = []
     with Session(get_engine()) as s:
-        for held in s.exec(select(HeldWake)).all():
+        rows = s.exec(select(HeldWake)).all()
+        for message_id in set(_retry_at) - {held.message_id for held in rows}:  # settled meanwhile
+            _retry_at.pop(message_id, None)
+        for held in rows:
             m = s.get(Message, held.message_id)
             if not m or not unread(m) or (held.until and _answered(s, m)):
                 s.delete(held)
@@ -112,6 +128,9 @@ def release() -> list[str]:
                   and not waiting(m.recipient, m.thread_id)):
                 due.append(m.id)
         s.commit()
+    with _lock:
+        for key in [key for key, until in _link_grace.items() if until <= time.time()]:
+            del _link_grace[key]
     _dispatching.update(due)
     return due
 
@@ -140,7 +159,7 @@ def _take(agent_id: str, token_hash: str, thread_id: str, present, expires: floa
 
     A message not yet delivered now owes a wake-up unless the agent acknowledges it in time. One whose
     wake-up already went out owes no second one."""
-    with Session(get_engine()) as s:
+    with _taking, Session(get_engine()) as s:
         agent = s.get(Agent, agent_id)
         if not agent or agent.revoked or agent.token_hash != token_hash:
             return None
