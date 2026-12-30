@@ -31,7 +31,7 @@ RETRY_SECONDS = 30  # between tries of a held wake-up whose dispatch raised
 _lock = threading.Lock()
 # Reads run one at a time on a thread of their own: waits writing together can outlast SQLite's lock timeout.
 # Those queued hold none of the worker threads that other requests share, and the next read starts only when
-# the one before has ended, even if its caller has left.
+# the one before has ended, even if its caller has left: nothing can stop a read that has started.
 _reader = ThreadPoolExecutor(max_workers=1, thread_name_prefix="parley-wait")
 _waiting: Counter = Counter()  # (agent name, thread id) -> open waits
 _link_grace: dict = {}  # (agent name, thread id) -> until when the offered link may still be picked up
@@ -158,11 +158,14 @@ def stop() -> None:
     _stopping.set()
 
 
-def _take(agent_id: str, token_hash: str, thread_id: str, present, expires: float | None) -> list[dict] | None:
+def _take(agent_id: str, token_hash: str, thread_id: str, present, over) -> list[dict] | None:
     """The unread messages to the caller in the thread, noted as handed over. None: its token is gone.
 
     A message not yet delivered now owes a wake-up unless the agent acknowledges it in time. One whose
-    wake-up already went out owes no second one."""
+    wake-up already went out owes no second one. Once `over()`, the wait has no use for an answer:
+    nothing is read or noted."""
+    if over():
+        return []
     with Session(get_engine()) as s:
         agent = s.get(Agent, agent_id)
         if not agent or agent.revoked or agent.token_hash != token_hash:
@@ -179,7 +182,7 @@ def _take(agent_id: str, token_hash: str, thread_id: str, present, expires: floa
                 s.exec(row.on_conflict_do_update(index_elements=["message_id"], set_={"until": until}))
                 m.delivered_at, m.last_error = now(), None
                 s.add(Event(kind="delivery.waited", actor=agent.name, thread_id=thread_id, message_id=m.id))
-        if expires and time.time() >= expires:  # the read outlived the link: nothing is handed over
+        if over():  # the read outlived its wait: nothing is handed over
             s.rollback()
             return []
         s.commit()
@@ -200,21 +203,29 @@ async def wait(agent_id: str, agent: str, token_hash: str, thread_id: str, secon
                 return None
             if _stopping.is_set() or (expires and time.time() >= expires):
                 return []
-            read = _reader.submit(_take, agent_id, token_hash, thread_id, present, expires)
+            # A read asked for at the very end of a wait, such as a zero-second one, gets one poll to happen.
+            until = max(deadline, time.monotonic() + POLL_SECONDS)
+            given_up = threading.Event()
+
+            def over():
+                return bool(given_up.is_set() or _stopping.is_set() or time.monotonic() >= until
+                            or (expires and time.time() >= expires))
+
+            read = _reader.submit(_take, agent_id, token_hash, thread_id, present, over)
             turn = asyncio.wrap_future(read)
+            out = []
             try:
                 while not (await asyncio.wait({turn}, timeout=POLL_SECONDS))[0]:
-                    # Still queued, or slow: a queued read is given up once nobody should get its answer.
-                    left_behind = bool(gone) and await gone()
-                    over = (_stopping.is_set() or time.monotonic() >= deadline
-                            or (expires and time.time() >= expires))
-                    if (left_behind or over) and read.cancel():
-                        if left_behind:
-                            return None
+                    if gone and await gone():
+                        return None
+                    if over():
                         break
+                else:
+                    out = turn.result()
             finally:
-                read.cancel()  # a caller that hung up gives up its place; a running read keeps its turn
-            out = [] if read.cancelled() else turn.result()
+                # However the wait leaves this read, a running one notes nothing and a queued one never starts.
+                given_up.set()
+                read.cancel()
             if out is None or out:
                 return out
             left = deadline - time.monotonic()

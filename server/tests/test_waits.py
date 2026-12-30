@@ -860,11 +860,12 @@ def test_queued_waits_leave_the_shared_workers_to_other_requests(parley, monkeyp
 
     monkeypatch.setattr(waits, "_take", slow_database)
     with ThreadPoolExecutor(45) as pool, p.client("asker", limits=httpx.Limits(max_connections=50)) as many:
-        futures = [pool.submit(many.get, f"/api/agent/threads/{request['thread_id']}/wait", params={"timeout": 1})
+        futures = [pool.submit(many.get, f"/api/agent/threads/{request['thread_id']}/wait", params={"timeout": 60})
                    for _ in range(45)]
         try:
             until(lambda: waits._waiting["asker", request["thread_id"]] == 45)
             assert p.helper.get("/api/agent/inbox", timeout=8).status_code == 200
+            answer(p, request)  # ends the waits, which are long enough to all be open at once on a busy machine
         finally:
             gate.set()
         assert all(f.result().status_code == 200 for f in futures)
@@ -887,16 +888,23 @@ def test_an_ordinary_send_writes_nothing_about_held_wake_ups(parley, monkeypatch
 
 
 def held_reads(monkeypatch, thread_id):
-    """Reads of one thread stop at a gate; `active` lists the threads being read right now."""
+    """Reads of one thread stop at a gate just after they start; `active` lists the threads being read."""
     real, gate, active, overlaps = waits._take, threading.Event(), [], []
 
-    def read(agent_id, token_hash, thread, present, expires):
+    def read(agent_id, token_hash, thread, present, over):
         active.append(thread)
         overlaps.append(len(active))
-        try:
-            if thread == thread_id:
+        asked = []
+
+        def started():
+            answer = over()
+            if thread == thread_id and not asked:
+                asked.append(True)
                 gate.wait(20)
-            return real(agent_id, token_hash, thread, present, expires)
+            return answer
+
+        try:
+            return real(agent_id, token_hash, thread, present, started)
         finally:
             active.remove(thread)
 
@@ -940,3 +948,32 @@ def test_a_dropped_link_keeps_its_turn_until_its_read_ends(parley, monkeypatch):
         finally:
             gate.set()
         assert second.result().status_code == 200
+
+
+@pytest.mark.parametrize("ends", ["its time is up", "its caller left"])
+def test_a_read_already_running_does_not_stretch_a_wait(parley, monkeypatch, ends):
+    """The wait on a thread ends on time and a lost one wakes as usual, even while the database is slow."""
+    p = parley
+    request = ask(p)
+    gate, active, _ = held_reads(monkeypatch, request["thread_id"])
+    path = f"/api/agent/threads/{request['thread_id']}/wait"
+    with ThreadPoolExecutor() as pool, p.client("asker") as caller:
+        try:
+            seconds, patience = (3, 10) if ends == "its time is up" else (280, 3)
+            wait = pool.submit(caller.get, path, params={"timeout": seconds}, timeout=patience)
+            until(lambda: active)
+            reply = answer(p, request)
+            if ends == "its time is up":
+                assert wait.result().json()["wait_url"]
+            else:
+                with pytest.raises(httpx.ReadTimeout):
+                    wait.result()
+                until(lambda: p.woken == [reply["id"]], 8)
+            assert active  # the read itself is still going
+        finally:
+            gate.set()
+        until(lambda: not active)
+    if ends == "its time is up":  # the link's window still holds it: the late read took nothing
+        with Session(db.get_engine()) as s:
+            assert s.get(Message, reply["id"]).delivered_at is None
+
