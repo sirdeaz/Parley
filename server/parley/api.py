@@ -306,7 +306,7 @@ async def upload(request: Request, filename: str, agent: Agent = Depends(current
                      content_type=request.headers.get("content-type", "application/octet-stream"))
     size = 0
     path = storage.attachment_path(att.id)
-    with open(path, "wb") as f:
+    with storage.create_private_file(path) as f:
         async for chunk in request.stream():
             size += len(chunk)
             if size > limit:

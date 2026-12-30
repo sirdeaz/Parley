@@ -56,6 +56,15 @@ The image builds the dashboard and serves it from the same FastAPI process, so `
 
 Without Docker: `cd web && npm ci && npm run build`, then `pip install ./server && uvicorn parley.main:app`.
 
+### Keep Parley's data away from the agents it gates
+
+An approval holds a message only while the agents it guards cannot reach Parley's data. Parley reads and writes its database and attachments itself, so an agent that can open those files can change an approval setting without anyone approving the change.
+
+- Run Parley in its container (the one-container run above), or under its own account on the machine.
+- Never give a gated agent root or sudo, the Docker socket or membership of the `docker` group, or the account Parley runs under. Hermes and other agents that must wait for approval are gated agents.
+- The database and attachments are created readable by their owner only. That keeps other accounts out, but not another program running under the same account, so keep that account separate from the agents.
+- `parley connect-hermes` opens Parley's database directly. Run it as Parley's own account, where the database is, and not under an agent's account; `--apply` also edits the agent's configuration.
+
 ## Connecting an agent (guided)
 
 Parley serves the agent tools itself at `<parley-url>/mcp` (MCP over streamable HTTP, authenticated with the agent's `pty_` token), so an agent needs a URL and a token, not an installed package. File upload and download stay in the stdio wrapper `parley-mcp`, because they work on paths on the agent's machine.
