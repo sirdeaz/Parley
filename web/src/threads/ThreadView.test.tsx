@@ -43,6 +43,16 @@ describe("ThreadView", () => {
     expect(head).toHaveAttribute("aria-expanded", "false");
   });
 
+  it("shows both the summary and the full text of a reply", async () => {
+    mockThread(thread([
+      msg("m1", null, "infinitary", "forge", "reply", { payload: { summary: "One merge decision is open", text: "1. First point\n2. Second point" } }),
+    ]));
+    render(<ThreadView id="thr_1" onOpenApprovals={() => {}} />);
+    expect(await screen.findByText("One merge decision is open")).toBeInTheDocument();
+    expect(screen.getByText(/1\. First point/)).toBeInTheDocument();
+    expect(screen.getByText(/2\. Second point/)).toBeInTheDocument();
+  });
+
   it("shows a failed delivery with the reason and a retry that calls the API", async () => {
     const f = mockThread(thread([
       msg("m1", null, "forge", "bosun", "task", { state: "failed" }),
