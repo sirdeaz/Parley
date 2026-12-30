@@ -75,8 +75,8 @@ export function TestOutcome({ result }: { result: TestResult | null }) {
   );
 }
 
-export function NotifyChoice({ name, owner, template, ctx, n, secrets, run }:
-  { name: string; owner: boolean; template: Template | null; ctx: Ctx; n: Notify; secrets: Secrets; run: Run }) {
+export function NotifyChoice({ name, owner, template, ctx, n, secrets, run, keysAbove }:
+  { name: string; owner: boolean; template: Template | null; ctx: Ctx; n: Notify; secrets: Secrets; run: Run; keysAbove?: boolean }) {
   const fields = template?.fields;
   const viaHelper = !fields && n.listener === "helper";
   const option = (wake: Wake, title: string, text: string) => (
@@ -97,7 +97,7 @@ export function NotifyChoice({ name, owner, template, ctx, n, secrets, run }:
           <Field id="cn-wake" label={viaHelper ? `Address of ${name}'s helper` : `Address where Parley can reach ${name}`} type="url"
             placeholder={viaHelper ? "http://agent.example:9000" : "http://agent.example:8644"} readOnly={!owner} value={n.address}
             onChange={(e) => n.setAddress(e.target.value)} />
-          <div className="pl-cap">Do not know it? Ask whoever looks after {name}'s computer.</div>
+          <div className="pl-cap">{template?.addressHelp ?? `Do not know it? Ask whoever looks after ${name}'s computer.`}</div>
           {n.endpoint.error && <div className="pl-cap" role="status">{n.endpoint.error}</div>}
           <Fold title={viaHelper ? `Technical settings (uses a helper that starts ${name})` : "Technical settings"}>
             {fields ? fields.filter((f) => !f.when || f.when(n.fields)).map((f) => (
@@ -121,7 +121,8 @@ export function NotifyChoice({ name, owner, template, ctx, n, secrets, run }:
               <div className="pl-cap">Parley will call:</div>
               <Snippet label="address Parley will call" text={n.endpoint.url} />
             </>}
-            <SecretRow label="Security code (signing secret)" kind="code" copy="Copy code" secrets={secrets} run={run} />
+            {/* a guide that hands over the code in step 1 does not show it twice */}
+            {!(keysAbove && template?.keys) && <SecretRow label="Security code (signing secret)" kind="code" copy="Copy code" secrets={secrets} run={run} />}
             {template?.notify && <Blocks items={template.notify(ctx)} secrets={secrets} run={run} />}
           </Fold>
         </>
@@ -129,7 +130,7 @@ export function NotifyChoice({ name, owner, template, ctx, n, secrets, run }:
         <>
           <div className="text-body-sm"><b>What you do:</b> when you want {name} to look, type this in its chat.</div>
           <Snippet label="words to type" text={lookWords} button="Copy words" />
-          <div className="text-body-sm text-status-waiting">If nobody asks, {name} does not see new messages.</div>
+          <div className="text-body-sm text-status-waiting">{template?.inboxNote ?? `If nobody asks, ${name} does not see new messages.`}</div>
           <Fold title={`Make ${name} look on a timer`}>
             <div className="pl-cap">Only if {name}'s app has a timer. In Claude Code, while it stays open:</div>
             <Snippet label="timer command" text={timerExample} />

@@ -120,8 +120,8 @@ export function SecretSnippet({ label, kind, make, secrets, run }:
 }
 
 /** One secret by itself: masked, with Show and Copy for who may have it. */
-export function SecretRow({ label, kind, copy, secrets, run }:
-  { label: string; kind: SecretKind; copy: string; secrets: Secrets; run: Run }) {
+export function SecretRow({ label, kind, copy, secrets, run, name }:
+  { label: string; kind: SecretKind; copy: string; secrets: Secrets; run: Run; name?: string }) {
   const [copied, doCopy] = useCopy(secrets.of(kind));
   const can = secrets.can(kind);
   return (
@@ -136,7 +136,35 @@ export function SecretRow({ label, kind, copy, secrets, run }:
         </>}
       </div>
       {copied === false && <CopyFailed next="Press Show, then select the text and copy it." />}
+      {name && <KeyName name={name} />}
       {run.failure(`show-${kind}`)}
+    </div>
+  );
+}
+
+/** The name a value is saved under in the agent's app, copyable so it cannot be mistyped. */
+function KeyName({ name }: { name: string }) {
+  const [copied, copy] = useCopy(name);
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <span className="pl-cap min-w-0 flex-1 wrap-anywhere">Name: <span className="font-mono">{name}</span></span>
+      <Button variant="ghost" small aria-label={`Copy name ${name}`} onClick={() => copy(name)}><Icon name="copy" />{copied ? "Copied" : "Copy name"}</Button>
+      {copied === false && <CopyFailed />}
+    </div>
+  );
+}
+
+/** What a message can make the agent do, and whether a person still sees each one first. */
+export function Caution({ name, agent, title, text }: { name: string; agent: Agent; title: string; text: string }) {
+  const held = agent.approval_mode === "strict" && !Object.values(agent.approval_rules).includes("auto");
+  return (
+    <div className="pl-secret flex flex-col gap-1.5" role="note" aria-label={title}>
+      <div className="text-label font-semibold">{title}</div>
+      <div className="text-body-sm">{text}</div>
+      <div className={`text-body-sm font-semibold ${held ? "" : "text-status-waiting"}`}>
+        {held ? `Parley holds every message to ${name} until you approve it. Keep it that way.`
+          : `Some messages now reach ${name} without your approval. Under Approvals, choose Strict and remove Auto overrides.`}
+      </div>
     </div>
   );
 }

@@ -165,15 +165,13 @@ describe("Agents", () => {
     const user = userEvent.setup();
     render(<Agents me={owner} />);
     await add(user, "luke", "Hermes");
-    expect(await screen.findByLabelText("Hermes profile MCP configuration")).toHaveTextContent("Bearer pty_••••••••");
-    await user.click(button("Shared gateway"));
+    expect(await screen.findByLabelText("Access key")).toHaveTextContent("••••••••");
+    await user.click(button("Shared by profiles"));
     await user.type(screen.getByLabelText("Hermes profile name"), "luke");
     await user.type(screen.getByLabelText("Address where Parley can reach luke"), "https://hermes.lan:8644");
     const address = "https://hermes.lan:8644/p/luke/webhooks/parley";
     expect(screen.getByLabelText("address Parley will call").textContent).toBe(address);
-    const prompt = screen.getByLabelText("Hermes setup prompt");
-    expect(prompt).toHaveTextContent(address);
-    expect(screen.getByLabelText("Hermes guided route command")).toHaveTextContent("--route-profile 'luke'");
+    expect(screen.getByLabelText("setup request").textContent).toContain("--shared-gateway luke\n");
     expect(document.body).not.toHaveTextContent(/pty_SECRET|whsec_SIGN/);
     expect(writes(calls)).toHaveLength(1);
     await user.click(button("Send a test notice"));
@@ -187,7 +185,7 @@ describe("Agents", () => {
     const user = userEvent.setup();
     const calls = await open(user, bosun, { ...owner, is_owner: false });
     await user.click(button("Hermes"));
-    expect(screen.getByLabelText("Hermes guided route command")).toHaveTextContent("YOUR_SECURITY_CODE");
+    expect(screen.getByLabelText("setup request").textContent).toContain("/setup/hermes-bot-chat.py\n");
     expect(screen.getByLabelText("Address where Parley can reach bosun")).toHaveValue(bosun.webhook_url);
     expect(screen.queryByRole("button", { name: /^(Show|Save|Send a test|Delete|Block|Lost the key)/ })).not.toBeInTheDocument();
     expect(writes(calls)).toEqual([]);
@@ -265,7 +263,10 @@ describe("Agents", () => {
     const user = userEvent.setup();
     render(<Agents me={owner} />);
     await add(user, "purser", app);
-    expect(screen.getByLabelText("setup request").textContent).toBe(
+    const request = screen.getByLabelText("setup request").textContent;
+    // Hermes's message sets it up; every other app is asked to help
+    if (app === "Hermes") expect(request).toContain(`python3 hermes-bot-chat.py ${window.location.origin}\n`);
+    else expect(request).toBe(
       `Help me connect you to Parley at ${window.location.origin}/mcp. Tell me where to put the access key. Do not ask me to paste it into this chat.`);
   });
 

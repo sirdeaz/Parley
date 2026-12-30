@@ -38,3 +38,46 @@ describe("the waiting rule in setup", () => {
     expect(screen.getByText(waitRule)).not.toBeVisible();
   });
 });
+
+// Request (PARL-30's choice): a new Hermes connection gets one short message, keeps message approval and is told in
+// plain words what an approved message can do; nobody types a key name or runs code.
+describe("the Hermes guide", () => {
+  const creds = { token: "pty_SECRET", webhook_secret: "whsec_SIGN" };
+  const hermes = (agent: Partial<Agent>) => render(<SettingUp agent={{ ...bosun, ...agent }} creds={creds} owner initial="hermes" creating
+    header={() => null} onHeard={nothing} onToken={nothing} onChanged={nothing} onDone={nothing} onLeave={nothing} onDeleted={nothing} />);
+  const caution = () => screen.getByRole("note", { name: "What an approved message can do" });
+
+  it("copies one message, hands over both keys under their names and keeps the detail folded", async () => {
+    const user = userEvent.setup();
+    hermes({});
+    expect(screen.getAllByRole("button", { name: "Copy message" })).toHaveLength(1);
+    await user.click(screen.getByRole("button", { name: "Copy name PARLEY_TOKEN" }));
+    expect(await navigator.clipboard.readText()).toBe("PARLEY_TOKEN");
+    await user.click(screen.getByRole("button", { name: "Copy code" }));
+    expect(await navigator.clipboard.readText()).toBe("whsec_SIGN");
+    expect(screen.getByRole("button", { name: "Copy name PARLEY_WEBHOOK_SECRET" })).toBeVisible();
+    expect(screen.getByText("Read the setup file")).not.toBeVisible();
+    expect(screen.getByLabelText("Hermes setup commands")).not.toBeVisible();
+    expect(document.body).not.toHaveTextContent(/pty_SECRET|whsec_SIGN/);
+  });
+
+  it("says what a message can do and that each one waits for approval", () => {
+    hermes({});
+    expect(caution()).toHaveTextContent("run commands, change files and memory, browse");
+    expect(caution()).toHaveTextContent("Parley holds every message to bosun until you approve it.");
+  });
+
+  it.each([
+    ["Auto", { approval_mode: "auto" as const }],
+    ["a type that passes unasked", { approval_rules: { "status.*": "auto" as const } }],
+  ])("warns when approval is not on for every message: %s", (_name, agent) => {
+    hermes(agent);
+    expect(caution()).toHaveTextContent("Some messages now reach bosun without your approval.");
+  });
+
+  // Hermes's first call comes from its setup, before the person has given Parley its address.
+  it("does not call setup finished while the address is missing", () => {
+    hermes({ set_up: true });
+    expect(screen.getByRole("region", { name: "Connected" })).toHaveTextContent("Still to do: save its address in step 2.");
+  });
+});
