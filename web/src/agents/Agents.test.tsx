@@ -185,7 +185,7 @@ describe("Agents", () => {
     const user = userEvent.setup();
     const calls = await open(user, bosun, { ...owner, is_owner: false });
     await user.click(button("Hermes"));
-    expect(screen.getByLabelText("setup request").textContent).toContain("/setup/hermes-bot-chat.py\n");
+    expect(screen.getByLabelText("setup request").textContent).toContain("/setup/hermes-setup.py\n");
     expect(screen.getByLabelText("Address where Parley can reach bosun")).toHaveValue(bosun.webhook_url);
     expect(screen.queryByRole("button", { name: /^(Show|Save|Send a test|Delete|Block|Lost the key)/ })).not.toBeInTheDocument();
     expect(writes(calls)).toEqual([]);
@@ -265,7 +265,7 @@ describe("Agents", () => {
     await add(user, "purser", app);
     const request = screen.getByLabelText("setup request").textContent;
     // Hermes's message sets it up; every other app is asked to help
-    if (app === "Hermes") expect(request).toContain(`python3 hermes-bot-chat.py ${window.location.origin}\n`);
+    if (app === "Hermes") expect(request).toContain(`python3 hermes-setup.py ${window.location.origin}\n`);
     else expect(request).toBe(
       `Help me connect you to Parley at ${window.location.origin}/mcp. Tell me where to put the access key. Do not ask me to paste it into this chat.`);
   });

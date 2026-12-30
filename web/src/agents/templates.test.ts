@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { initialHermes, hermesEndpoint, hermesSetupMessage, httpBase, infinitarySetupPrompt, infinitaryReceiverCommand, infinitaryInboxPrompt, claudeMcpCommand, claudeSetupPrompt, claudeLoopPrompt, dotsMcpUrl, dotsSetupPrompt, dotsMonitorPrompt, dotsManualPrompt, claudeInboxPrompt, templates } from "./templates";
 import jobScript from "../../public/setup/hermes-parley-inbox.py?raw";
-import setupScript from "../../public/setup/hermes-bot-chat.py?raw";
+import setupScript from "../../public/setup/hermes-setup.py?raw";
 
 const gateway = { ...initialHermes, gateway: "https://hermes.example/gateway/" };
 describe("Hermes guide", () => {
@@ -10,7 +10,7 @@ describe("Hermes guide", () => {
     const multiplex = { ...gateway, topology: "multiplex" as const, profile: "luke", route: "broker" };
     expect(hermesEndpoint(multiplex).url).toBe("https://hermes.example/gateway/p/luke/webhooks/broker");
     expect(hermesSetupMessage(multiplex, "https://parley.example")).toContain(
-      "python3 hermes-bot-chat.py https://parley.example --route broker --shared-gateway luke\n");
+      "python3 hermes-setup.py https://parley.example --route broker --shared-gateway luke\n");
   });
   it("rejects malformed or credential-bearing addresses, missing profiles and unsafe route names", () => {
     for (const address of ["", "ftp://h", "https://user:pass@h", "https://h?token=x", "https://h#x"]) {
@@ -30,9 +30,9 @@ describe("Hermes setup message", () => {
     (byte) => byte.toString(16).padStart(2, "0")).join("");
   it("names the setup file Parley serves, its hash, and the command to run it", async () => {
     const message = hermesSetupMessage(gateway, "https://parley.example/")!;
-    expect(message).toContain("Download https://parley.example/setup/hermes-bot-chat.py\n");
+    expect(message).toContain("Download https://parley.example/setup/hermes-setup.py\n");
     expect(message).toContain(`SHA-256 is ${await sha256(setupScript)}\n`);
-    expect(message).toContain("python3 hermes-bot-chat.py https://parley.example\n");
+    expect(message).toContain("python3 hermes-setup.py https://parley.example\n");
     expect(message.length).toBeLessThan(500);
     expect(hermesSetupMessage(gateway, "https://user:secret@parley.example")).toBeNull();
   });
@@ -111,6 +111,6 @@ describe("Hermes address that already names a route", () => {
   const hermes = templates.find((t) => t.id === "hermes")!;
   it("keeps it as the address Parley calls and names its route and profile in the message", () => {
     expect(hermes.endpoint!(address + "/", c.fields)).toEqual({ url: address, error: null });
-    expect(hermes.request!(c).text).toContain("python3 hermes-bot-chat.py https://parley.example --route inbox --shared-gateway ops\n");
+    expect(hermes.request!(c).text).toContain("python3 hermes-setup.py https://parley.example --route inbox --shared-gateway ops\n");
   });
 });

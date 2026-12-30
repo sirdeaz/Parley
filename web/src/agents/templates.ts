@@ -102,9 +102,9 @@ export function hermesSetupMessage(input: HermesInputs, parleyInput: string): st
   const parley = httpBase(parleyInput);
   const shared = input.topology === "multiplex";
   if (!parley || !slug.test(input.route) || (shared && !slug.test(input.profile))) return null;
-  const file = "hermes-bot-chat.py";
+  const file = "hermes-setup.py";
   const args = [parley, ...(input.route === "parley" ? [] : ["--route", input.route]), ...(shared ? ["--shared-gateway", input.profile] : [])];
-  return ["Set yourself up to get Parley messages in your Bot Chat.",
+  return ["Set yourself up to get Parley messages, with a chat of its own for each agent.",
     `1. Download ${parley}/setup/${file}`,
     `2. Check its SHA-256 is ${setupFileHashes[file]}`,
     `3. Run: python3 ${file} ${args.join(" ")}`,
@@ -227,7 +227,7 @@ function hermesCommands(input: HermesInputs, parleyInput: string): string | null
   const message = hermesSetupMessage(input, parleyInput);
   const parley = httpBase(parleyInput);
   if (!message || !parley) return null;
-  const file = "hermes-bot-chat.py";
+  const file = "hermes-setup.py";
   return `curl -fsSO ${parley}/setup/${file}\n` +
     `echo "${setupFileHashes[file]}  ${file}" | sha256sum -c && ${message.match(/python3 .*/)![0]}`;
 }
@@ -258,12 +258,12 @@ export const templates: Template[] = [
     keys: { where: "In Hermes, open Settings, then Tools & Keys, then Custom Keys. Add both, each under its name. Do not paste them into the chat.",
       names: { key: "PARLEY_TOKEN", code: "PARLEY_WEBHOOK_SECRET" } },
     caution: { title: "What an approved message can do",
-      text: "It arrives in Hermes's Bot Chat, and Hermes may act on it with its usual tools: run commands, change files and memory, browse. It asks you first only for commands it flags as dangerous." },
+      text: "It arrives in a chat Hermes keeps for the agent that sent it, and Hermes may act on it with its usual tools: run commands, change files and memory, browse. It asks you first only for commands it flags as dangerous." },
     about: { title: "What the message does", blocks: (c) => [
       { note: "Hermes downloads one setup file from Parley, checks it is the right one, and runs it. The file holds no key." },
-      { note: "It saves a copy of Hermes's settings, adds Parley's tools, a job that collects new messages into Bot Chat, and a signed webhook route that runs the job when a message arrives. The job also looks every 5 minutes." },
+      { note: "It saves a copy of Hermes's settings, adds Parley's tools, a job that puts each new message into the chat named \"Parley: <agent>\", and a signed webhook route that runs the job when a message arrives. The job also looks every 5 minutes." },
       { note: "Hermes may ask to restart once. Running the file with --undo takes the setup out again." },
-      { link: { href: `${c.parley}/setup/hermes-bot-chat.py`, text: "Read the setup file" } },
+      { link: { href: `${c.parley}/setup/hermes-setup.py`, text: "Read the setup file" } },
       { link: { href: `${c.parley}/setup/hermes-parley-inbox.py`, text: "Read the job it installs" } },
     ] },
     connect: (c) => [

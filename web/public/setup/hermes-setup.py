@@ -1,11 +1,12 @@
-"""Set up Hermes to take Parley messages in its one Bot Chat.
+"""Set up Hermes to take Parley messages, in one chat for each agent that sends them.
 
 For the Hermes agent: run this from a chat of the profile that should receive messages.
+Where an earlier setup put messages into Bot Chat, it changes only the job that delivers them.
 
-    python3 hermes-bot-chat.py <parley address> [--route NAME] [--shared-gateway PROFILE]
-    python3 hermes-bot-chat.py --undo
+    python3 hermes-setup.py <parley address> [--route NAME] [--shared-gateway PROFILE]
+    python3 hermes-setup.py --undo
 
-What it changes, after saving a copy of the two settings files in parley-backup:
+What it changes, after saving a copy of what it replaces in parley-chats-backup:
   - the MCP server "parley" (your Parley tools)
   - a job "parley-inbox" running hermes-parley-inbox.py, saved as scripts/parley_inbox.py
   - a signed webhook route that runs that job when Parley calls
@@ -17,7 +18,7 @@ from pathlib import Path
 NEEDS = (1, 0, 8)
 JOB = "parley-inbox"
 SCRIPT_URL = "/setup/hermes-parley-inbox.py"
-SCRIPT_SHA256 = "d2431b02dcdd269e45b07d443894ee3a93d73ed461717183005e3d4b19f43899"
+SCRIPT_SHA256 = "2d359d146948646e633cb4f9d87bac30655ee9af9fc707c160838672e42104bc"
 KEYS = {"PARLEY_TOKEN": "Access key", "PARLEY_WEBHOOK_SECRET": "Security code"}
 
 
@@ -72,8 +73,8 @@ def fetch(url, token=None):
         return answer.read()
 
 
-def job_ids(home):
-    return [j["id"] for j in read_json(home / "cron" / "jobs.json", {}).get("jobs", []) if j.get("name") == JOB]
+def jobs(home):
+    return [j for j in read_json(home / "cron" / "jobs.json", {}).get("jobs", []) if j.get("name") == JOB]
 
 
 def configured(key, profile=None):
@@ -111,6 +112,30 @@ def setup(args):
         stop(f"Nothing was changed. Run this from a chat of the Hermes profile '{shared}'.")
     gateway_home = path_of("env-path", profile=gateway).parent if shared else home
 
+    routes = gateway_home / "webhook_subscriptions.json"
+    taken = read_json(routes, {}).get(args.route)
+    had = jobs(home)
+    secret = env_values(env_file).get("PARLEY_WEBHOOK_SECRET")
+    # An earlier setup already has the keys, tools and route, so switching it asks for nothing. A security code
+    # in .env that the route does not use means the user added this agent anew, which needs the whole setup.
+    switching = bool(had and configured("mcp_servers.parley.url")
+                     and not (secret and taken and taken.get("secret") != secret)
+                     and (not taken or taken.get("profile", "default") == (shared or "default"))
+                     and (taken.get("cron_job") if taken else configured(
+                         f"platforms.webhook.extra.routes.{args.route}.cron_job", gateway)) in (had[0]["id"], JOB))
+    if switching:
+        script = download(parley)
+        save_originals(home, {"switching": True}, had)
+        install_job(home, script, had)
+        print("DONE. Each agent's messages now arrive in a chat of their own, named 'Parley: <agent>'. "
+              "Only the delivery job changed, so nothing needs a restart.")
+        print("TELL THE USER:")
+        print("  1. From now on each agent that writes to them gets its own chat. Parley still holds each message "
+              "until they approve it, and Hermes can act on it with its usual tools.")
+        print("  2. A message Bot Chat received but never marked received comes once more, in the new chat.")
+        print("  To undo: run this file with --undo.")
+        return
+
     env = env_values(env_file)
     missing = [name for name in KEYS if not env.get(name)]
     if missing:
@@ -125,52 +150,30 @@ def setup(args):
              "or run this again with another --route name and give Parley that route's address.")
 
     # 'webhook subscribe' keeps a route's old profile, and takes over another profile's route without a word
-    taken = read_json(gateway_home / "webhook_subscriptions.json", {}).get(args.route)
     if taken and taken.get("profile", "default") != (shared or "default"):
         stop(f"Nothing was changed. The webhook route '{args.route}' already serves the Hermes profile "
              f"'{taken.get('profile', 'default')}'. Tell the user: give this connection another Route name in Parley "
              "under step 2, Technical settings, then send the new message.")
 
-    try:
-        script = fetch(parley + SCRIPT_URL)
-        if hashlib.sha256(script).hexdigest() != SCRIPT_SHA256:
-            stop(f"Nothing was changed. {parley}{SCRIPT_URL} is not the expected file. Download this setup file "
-                 "again from Parley, or tell the user.")
-        fetch(parley + "/api/agent/inbox", env["PARLEY_TOKEN"])
-    except urllib.error.HTTPError as error:
-        stop(f"Nothing was changed. Parley answered {error.code}." + (
-            " Tell the user: PARLEY_TOKEN is not this agent's current access key." if error.code == 401 else ""))
-    except (urllib.error.URLError, TimeoutError) as error:
-        stop(f"Nothing was changed. Parley could not be reached at {parley}: {error}")
-
-    config, routes = path_of("path"), gateway_home / "webhook_subscriptions.json"
+    script = download(parley, env["PARLEY_TOKEN"])
     # read from config.yaml alone: WEBHOOK_ENABLED in .env starts the receiver but 'webhook subscribe' still refuses
     receiver_off = "Webhook platform is not enabled" in hermes("webhook", "list", profile=gateway)[1]
-    backup = home / "parley-backup"
-    record = backup / "made.json"
-    if not record.exists():  # a second run must not replace the copy from before the first
-        backup.mkdir(mode=0o700, exist_ok=True)
-        for source in (config, routes):
-            if source.exists():
-                write_private(backup / source.name, source.read_text(encoding="utf-8"))
-        write_private(record, json.dumps({
-            "route": args.route, "shared": shared, "had_route": args.route in read_json(routes, {}),
-            "had_server": bool(configured("mcp_servers.parley.url")), "had_job": bool(job_ids(home)),
-            "had_receiver": not receiver_off}))
+    save_originals(home, {
+        "switching": False, "route": args.route, "shared": shared, "had_route": args.route in read_json(routes, {}),
+        "had_server": bool(configured("mcp_servers.parley.url")), "had_receiver": not receiver_off}, had, routes)
 
     restart = []
     server = (parley + "/mcp", "Bearer ${PARLEY_TOKEN}")
-    before = (configured("mcp_servers.parley.url"), configured("mcp_servers.parley.headers.Authorization"))
+    before = configured("mcp_servers.parley.url")
     must("config", "set", "mcp_servers.parley.url", server[0])
     must("config", "set", "mcp_servers.parley.headers.Authorization", server[1])
-    if before[0] != server[0]:
+    if before != server[0]:
         restart.append("the Parley tools are new")
+    elif taken and taken.get("secret") != env["PARLEY_WEBHOOK_SECRET"]:
+        # A running Hermes keeps its Parley connection open with the access key it started with.
+        restart.append("the keys are new")
 
-    (home / "scripts").mkdir(exist_ok=True)
-    write_private(home / "scripts" / "parley_inbox.py", script.decode("utf-8"))
-    if not job_ids(home):
-        must("cron", "create", "every 5m", "--name", JOB, "--script", "parley_inbox.py", "--no-agent",
-             "--deliver", "bot-chat", "--failure-deliver", "local")
+    install_job(home, script, had)
 
     if receiver_off:
         must("config", "set", "platforms.webhook.enabled", "true", profile=gateway)
@@ -184,23 +187,78 @@ def setup(args):
             or configured("platforms.webhook.extra.port", gateway) or "8644")
     # the whole route, so it also works on Parley's Connection screen, which adds nothing to what is typed
     address = f"http://<this computer as Parley reaches it>:{port}{f'/p/{shared}' if shared else ''}/webhooks/{args.route}"
-    print("DONE. Messages from Parley now arrive in this profile's Bot Chat.")
+    print("DONE. Each agent's messages now arrive in a chat of their own, named 'Parley: <agent>'.")
     if restart:
         print(f"NEXT: Hermes must restart once ({', '.join(restart)}). Ask the user, then run 'hermes gateway restart'. "
               "If that is refused here, ask them to restart Hermes (quit and reopen it, or restart its container).")
     print("TELL THE USER, with the <...> part filled in:")
     print(f"  1. In Parley, step 2, keep 'Right away', enter {address} and press Save.")
-    print("  2. Parley holds each message until they approve it. An approved message lands in Bot Chat, where "
-          "Hermes can act on it with its usual tools.")
+    print("  2. Parley holds each message until they approve it. An approved message lands in the chat for the agent "
+          "that sent it, where Hermes can act on it with its usual tools.")
     print("  To undo: run this file with --undo.")
+
+
+def download(parley, token=None):
+    try:
+        script = fetch(parley + SCRIPT_URL)
+        if hashlib.sha256(script).hexdigest() != SCRIPT_SHA256:
+            stop(f"Nothing was changed. {parley}{SCRIPT_URL} is not the expected file. Download this setup file "
+                 "again from Parley, or tell the user.")
+        if token:
+            fetch(parley + "/api/agent/inbox", token)
+    except urllib.error.HTTPError as error:
+        stop(f"Nothing was changed. Parley answered {error.code}." + (
+            " Tell the user: PARLEY_TOKEN is not this agent's current access key." if error.code == 401 else ""))
+    except (urllib.error.URLError, TimeoutError) as error:
+        stop(f"Nothing was changed. Parley could not be reached at {parley}: {error}")
+    return script.decode("utf-8")
+
+
+def save_originals(home, made, had, *files):
+    backup = home / "parley-chats-backup"
+    record = backup / "made.json"
+    if record.exists():  # a second run must not replace the copy from before the first
+        return
+    backup.mkdir(mode=0o700, exist_ok=True)
+    for source in (path_of("path"), home / "scripts" / "parley_inbox.py", *files):
+        if source.exists():
+            write_private(backup / source.name, source.read_text(encoding="utf-8"))
+    write_private(record, json.dumps({**made, "job": {k: had[0].get(k) for k in ("deliver", "script")} if had else None}))
+
+
+def install_job(home, script, had):
+    (home / "scripts").mkdir(exist_ok=True)
+    # The new file goes first: it hands messages over itself, so under the old delivery it still loses nothing.
+    write_private(home / "scripts" / "parley_inbox.py", script)
+    if had:
+        must("cron", "edit", had[0]["id"], "--script", "parley_inbox.py", "--deliver", "local")
+    else:
+        must("cron", "create", "every 5m", "--name", JOB, "--script", "parley_inbox.py", "--no-agent",
+             "--deliver", "local", "--failure-deliver", "local")
 
 
 def undo():
     home = path_of("env-path").parent
-    backup = home / "parley-backup"
+    backup = home / "parley-chats-backup"
     made = read_json(backup / "made.json", None)
     if made is None:
         stop("There is no record of a setup in this profile.")
+    if made["job"]:
+        old = backup / "parley_inbox.py"
+        if old.exists():
+            write_private(home / "scripts" / old.name, old.read_text(encoding="utf-8"))
+        for job in jobs(home):
+            must("cron", "edit", job["id"], "--script", made["job"]["script"], "--deliver", made["job"]["deliver"])
+    else:
+        for job in jobs(home):
+            must("cron", "remove", job["id"])
+        for name in ("parley_inbox.py", "parley_inbox.lock", "parley_seen.json"):
+            (home / "scripts" / name).unlink(missing_ok=True)
+    if made["switching"]:
+        (backup / "made.json").unlink()
+        print("UNDONE. Messages arrive as they did before.")
+        return
+
     gateway = "default" if made["shared"] else None
     gateway_home = path_of("env-path", profile=gateway).parent if made["shared"] else home
     routes, route = gateway_home / "webhook_subscriptions.json", made["route"]
@@ -210,22 +268,17 @@ def undo():
         write_private(routes, json.dumps(current, indent=2))
     elif route in read_json(routes, {}):
         must("webhook", "remove", route, profile=gateway)
-    if not made["had_job"]:
-        for job in job_ids(home):
-            must("cron", "remove", job)
-        for name in ("parley_inbox.py", "parley_inbox.lock", "parley_seen.json"):
-            (home / "scripts" / name).unlink(missing_ok=True)
     if not made["had_receiver"]:
         must("config", "set", "platforms.webhook.enabled", "false", profile=gateway)
     if not made["had_server"]:
         must("mcp", "remove", "parley")
     (backup / "made.json").unlink()
     print("UNDONE. Ask the user to delete PARLEY_TOKEN and PARLEY_WEBHOOK_SECRET under Keys, then restart Hermes."
-          + (" The earlier settings are still in parley-backup/config.yaml." if made["had_server"] else ""))
+          + (" The earlier settings are still in parley-chats-backup/config.yaml." if made["had_server"] else ""))
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Send Parley messages to Hermes's Bot Chat.")
+    parser = argparse.ArgumentParser(description="Deliver Parley messages into Hermes, one chat for each agent.")
     parser.add_argument("parley", nargs="?", help="Parley's address, as this computer reaches it")
     parser.add_argument("--route", default="parley")
     parser.add_argument("--shared-gateway", metavar="PROFILE")
