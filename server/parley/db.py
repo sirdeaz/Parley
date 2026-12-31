@@ -1,10 +1,13 @@
+import logging
 import os
-import stat
 from pathlib import Path
 
 from sqlmodel import Session, SQLModel, create_engine
 
 from . import auth_models, models  # noqa: F401  (register tables)
+from .storage import drop_group_and_other
+
+log = logging.getLogger("parley")
 
 _engine = None
 SQLITE_FILE_PREFIX = "sqlite:///"
@@ -23,11 +26,9 @@ def _owner_only_sqlite_file(url: str) -> None:
         fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)  # created here, so the umask only narrows it
         os.close(fd)
     try:
-        mode = path.stat().st_mode
-        if mode & (stat.S_IRWXG | stat.S_IRWXO):
-            os.chmod(path, stat.S_IMODE(mode) & ~(stat.S_IRWXG | stat.S_IRWXO))
+        drop_group_and_other(path)
     except PermissionError:
-        pass  # not ours to change: SQLite still opens it with the access it already has
+        log.warning("Could not make the database %s owner-only; it is not ours to change", path)
 
 
 def get_engine():

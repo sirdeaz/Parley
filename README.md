@@ -62,7 +62,7 @@ An approval holds a message only while the agents it guards cannot reach Parley'
 
 - Run Parley in its container (the one-container run above), or under its own account on the machine.
 - Never give a gated agent root or sudo, the Docker socket or membership of the `docker` group, or the account Parley runs under. Hermes and other agents that must wait for approval are gated agents.
-- The database and attachments are created readable by their owner only. That keeps other accounts out, but not another program running under the same account, so keep that account separate from the agents.
+- The database and attachments are created readable by their owner only, and files from earlier versions lose group and other access when Parley starts. That keeps other accounts out, but not another program running under the same account, so keep that account separate from the agents.
 - `parley connect-hermes` opens Parley's database directly. Run it as Parley's own account, where the database is, and not under an agent's account; `--apply` also edits the agent's configuration.
 
 ## Connecting an agent (guided)

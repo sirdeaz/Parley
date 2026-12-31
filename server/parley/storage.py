@@ -1,9 +1,38 @@
+import logging
 import os
+import stat
 from pathlib import Path
+
+log = logging.getLogger("parley")
+OTHERS_AND_GROUP = stat.S_IRWXG | stat.S_IRWXO
 
 
 def data_dir() -> Path:
     return Path(os.environ.get("PARLEY_DATA_DIR", "data"))
+
+
+def drop_group_and_other(path: Path) -> None:
+    """Remove group and other access from a file or folder. It only narrows the mode, and a symlink is left
+    alone so the change never lands on another file."""
+    st = os.lstat(path)
+    if stat.S_ISLNK(st.st_mode):
+        log.warning("Not changing the mode of %s: it is a symbolic link", path)
+        return
+    if st.st_mode & OTHERS_AND_GROUP:
+        os.chmod(path, stat.S_IMODE(st.st_mode) & ~OTHERS_AND_GROUP)
+
+
+def restrict_existing_attachments() -> None:
+    """Make attachment files and their folder made before owner-only creation owner-only, at start. A path
+    that cannot be changed is logged and left as it is, so the start goes on."""
+    folder = data_dir() / "attachments"
+    if not folder.is_dir():
+        return
+    for path in [folder, *folder.iterdir()]:
+        try:
+            drop_group_and_other(path)
+        except OSError as e:
+            log.warning("Could not make %s owner-only: %s", path, e)
 
 
 def private_dir(path: Path) -> Path:
