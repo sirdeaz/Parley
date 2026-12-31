@@ -121,6 +121,11 @@ def web(path: str):
     if path.startswith("api/") or root is None:
         raise HTTPException(404)
     f = (root / path).resolve()
+    # Setup files are fetched by agents, which would take the page sent for an unknown path as the file.
+    if path.startswith("setup/"):
+        if f.is_file() and root.resolve() / "setup" in f.parents:
+            return FileResponse(f, headers={"Cache-Control": "no-cache"})
+        raise HTTPException(404)
     if path not in ("", "index.html") and f.is_file() and root.resolve() in f.parents:
         return FileResponse(f)
     # Without this a browser may reuse its copy for a while, and open an old build.
