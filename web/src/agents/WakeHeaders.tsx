@@ -37,6 +37,8 @@ export function WakeHeaders({ agent, owner, run, onSaved }:
       {owner ? <>
         <Field id="cn-header-name" label="Header name" placeholder="Authorization" autoComplete="off" spellCheck={false} value={name} onChange={(e) => setName(e.target.value)} />
         <Field id="cn-header-value" label="Header value" type="password" autoComplete="new-password" value={value} onChange={(e) => setValue(e.target.value)} />
+        {/* the screen's own Save and test buttons leave these two fields behind */}
+        {(name || value) && <div className="pl-cap text-status-waiting" role="status">Not saved yet. Press Save header.</div>}
         <Button variant="outline" disabled={!!run.busy || !name.trim() || !value} onClick={save}>Save header</Button>
         {run.failure("header")}
       </> : !names.length && <div className="pl-cap">None. Only the owner can add one.</div>}

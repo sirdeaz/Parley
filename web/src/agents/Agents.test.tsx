@@ -378,8 +378,11 @@ describe("Agents", () => {
     await user.type(screen.getByLabelText("Header name"), "Authorization");
     expect(screen.getByLabelText("Header value")).toHaveAttribute("type", "password");
     await user.type(screen.getByLabelText("Header value"), "Bearer k3y");
+    // Review finding: a typed header the screen's Save leaves behind must say so
+    expect(screen.getByText("Not saved yet. Press Save header.")).toBeInTheDocument();
     await user.click(button("Save header"));
     expect(await screen.findByLabelText("Value of Authorization")).toHaveTextContent("••••••••");
+    expect(screen.queryByText("Not saved yet. Press Save header.")).not.toBeInTheDocument();
     expect(writes(calls).at(-1)?.body).toEqual({ name: "Authorization", value: "Bearer k3y" });
     expect(screen.getByLabelText("Header value")).toHaveValue("");
     expect(document.body).not.toHaveTextContent("k3y");
