@@ -67,6 +67,8 @@ export type AgentMode = "strict" | "ask_types" | "auto";
 export type Agent = { id: string; name: string; webhook_url: string | null; revoked: boolean; approval_mode: AgentMode; approval_rules: Record<string, "ask" | "auto">; last_seen_seconds?: number | null;
   /** It has reached Parley at least once; until then it has the setting-up screen. */
   set_up?: boolean;
+  /** Names of the extra headers sent with each wake-up; the values are secrets and are asked for apart. */
+  wake_headers?: string[];
   /** The newest attempt to tell it of a message at its current address. */
   last_delivery?: { id: number; ok: boolean; error: string | null; seconds_ago: number } | null };
 

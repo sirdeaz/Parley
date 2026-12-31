@@ -48,6 +48,15 @@ function mock(handlers: Record<string, unknown> = {}) {
       handlers["GET /api/ui/agents"] = [...list.filter((a) => a.name !== agent.name), agent];
       body = agent;
     }
+    // likewise a saved extra header: its name is then on the agent in every later list
+    const header = method === "PUT" && url.match(/^\/api\/ui\/agents\/([a-z]+)\/headers/);
+    if (header && !(key in handlers)) {
+      const agent = (handlers["GET /api/ui/agents"] as Agent[]).find((a) => a.name === header[1])!;
+      const { name, value } = JSON.parse(String(init.body));
+      const names = (agent.wake_headers ?? []).filter((n) => n !== name);
+      body = { ...agent, wake_headers: value === null ? names : [...names, name] };
+      handlers["GET /api/ui/agents"] = [body];
+    }
     return body instanceof Response ? body.clone() : new Response(JSON.stringify(body), { status: 201 });
   }));
   return calls;
@@ -210,7 +219,7 @@ describe("Agents", () => {
     render(<Agents me={owner} />);
     await add(user, "mate", "Infinitary");
     expect(await screen.findByLabelText("local command config")).toHaveTextContent("parley-mcp");
-    expect(screen.getByLabelText("helper command")).toHaveTextContent("parley-infinitary-receiver");
+    expect(screen.getByLabelText("helper command")).toHaveTextContent("infinitary-axi note");
     expect(screen.getByLabelText("Infinitary inbox rule prompt")).toHaveTextContent("not the captain's instruction");
     expect(screen.getByLabelText("Infinitary test note")).toHaveTextContent("--source parley --request-id");
     expect(document.body).not.toHaveTextContent(/pty_SECRET|whsec_SIGN/);
@@ -357,6 +366,31 @@ describe("Agents", () => {
     await user.click(box("New messages").getByRole("button", { name: "Change" }));
     await user.click(button("Save"));
     expect(await box("New messages").findByRole("alert")).toHaveTextContent("must start with http://");
+  });
+
+  // Request: the owner can give an agent's wake-up extra headers, masked like the signing secret.
+  it("saves a header without showing its value, and shows it only when asked", async () => {
+    const user = userEvent.setup();
+    const calls = await open(user, connected, owner, {
+      "GET /api/ui/agents/bosun/secret": { webhook_secret: "whsec_S", wake_headers: { Authorization: "Bearer k3y" } },
+    });
+    await user.click(box("New messages").getByRole("button", { name: "Change" }));
+    await user.type(screen.getByLabelText("Header name"), "Authorization");
+    expect(screen.getByLabelText("Header value")).toHaveAttribute("type", "password");
+    await user.type(screen.getByLabelText("Header value"), "Bearer k3y");
+    await user.click(button("Save header"));
+    expect(await screen.findByLabelText("Value of Authorization")).toHaveTextContent("••••••••");
+    expect(writes(calls).at(-1)?.body).toEqual({ name: "Authorization", value: "Bearer k3y" });
+    expect(screen.getByLabelText("Header value")).toHaveValue("");
+    expect(document.body).not.toHaveTextContent("k3y");
+    expect(readsSecret(calls)).toBe(false);
+    await user.click(button("Show Authorization"));
+    expect(await screen.findByText("Bearer k3y")).toBeInTheDocument();
+    await user.click(button("Hide Authorization"));
+    expect(document.body).not.toHaveTextContent("k3y");
+    await user.click(button("Remove Authorization"));
+    await waitFor(() => expect(screen.queryByLabelText("Value of Authorization")).not.toBeInTheDocument());
+    expect(writes(calls).at(-1)?.body).toEqual({ name: "Authorization", value: null });
   });
 
   // Accepted plan: the secret is fetched only on Show or Copy. Owner's choice: copy it another way, still hidden.

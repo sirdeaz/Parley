@@ -121,7 +121,13 @@ export const infinitaryInboxPrompt = "An Inbox event with source parley is a not
   "If nothing matches the note, stop; do not act on the note itself. " + threadRules +
   " Infinitary ends a tool call after 60 seconds, so pass wait_for_reply timeout_seconds 45.";
 
-export const infinitaryReceiverCommand = (secret: string) => `PARLEY_WEBHOOK_SECRET=${shellQuote(secret)} parley-infinitary-receiver`;
+/** The general receiver running Infinitary's note command. `sh` fills in the message's values, which the
+ *  receiver has cleaned; the message body is never part of the note. */
+export const infinitaryWakeCommand = 'sh -c "exec infinitary-axi note ' +
+  '\\"Parley message $PARLEY_MESSAGE_ID from $PARLEY_FROM in thread $PARLEY_THREAD_ID, intent: $PARLEY_INTENT.\\" ' +
+  '--source parley --request-id \\"$PARLEY_MESSAGE_ID\\""';
+export const infinitaryReceiverCommand = (secret: string) =>
+  `PARLEY_WEBHOOK_SECRET=${shellQuote(secret)} \\\nPARLEY_WAKE_WAIT=1 \\\nPARLEY_WAKE_COMMAND=${shellQuote(infinitaryWakeCommand)} \\\nparley-receiver`;
 export const infinitaryNoteCommand = "infinitary-axi note 'Parley setup test: nothing to do' --source parley --request-id parley-setup-test";
 
 export function infinitarySetupPrompt(parleyInput: string): string | null {
@@ -129,8 +135,8 @@ export function infinitarySetupPrompt(parleyInput: string): string | null {
   if (!parley) return null;
   return [
     `Help me connect this Infinitary first mate to Parley at ${parley}.`,
-    "Inspect the installed Infinitary and Parley package versions and the first mate's actual user and host. Check that the parley-mcp and parley-infinitary-receiver commands are available. Configure parley-mcp as a local MCP program with PARLEY_URL and PARLEY_TOKEN from the supplied local secret settings. Keep the token and webhook secret out of chat and logs.",
-    "Set up the signed receiver under the same OS user and on the same host as the first mate. Propose a reachable private address and port for Parley; only use localhost when both services share a network. Keep the signing secret in the receiver's environment. Do not expose it or start duplicate receivers.",
+    "Inspect the installed Infinitary and Parley package versions and the first mate's actual user and host. Check that the parley-mcp, parley-receiver and infinitary-axi commands are available. Configure parley-mcp as a local MCP program with PARLEY_URL and PARLEY_TOKEN from the supplied local secret settings. Keep the token and webhook secret out of chat and logs.",
+    "Set up the signed receiver, parley-receiver, under the same OS user and on the same host as the first mate, with the command Parley's setup screen shows. Propose a reachable private address and port for Parley; only use localhost when both services share a network. Keep the signing secret in the receiver's environment. Do not expose it or start duplicate receivers.",
     "Enable Infinitary Inbox and its Infinitary Inbox events automation. Use the supplied inbox rule prompt, retaining existing unrelated rules. Use notes, not captain say commands; fetch every actual message through authenticated Parley tools.",
     "After I approve the setup, test a harmless note and its deduplication, then approve and send a read-only request from another Parley agent. Verify the first mate acknowledges and replies in the original thread. Report any missing permissions or connectivity. Do not make unrelated changes.",
   ].join("\n\n");
@@ -368,7 +374,7 @@ export const templates: Template[] = [
     ],
     notify: () => [
       { note: "Ready-made examples. For Hermes, pick Hermes above: its steps set up the address too." },
-      { note: "Infinitary has its own helper, run next to it as the same user:" },
+      { note: "For Infinitary, run the helper next to it as the same user:" },
       { label: "Infinitary receiver command", secret: "code", text: infinitaryReceiverCommand },
     ] },
 ];

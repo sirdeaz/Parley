@@ -11,7 +11,7 @@ from pydantic import BaseModel
 from sqlmodel import Session, func, select
 from sqlalchemy.orm import object_session
 
-from . import auth, storage
+from . import auth, headers, storage
 from .agents import ReservedName, create_agent, delete_agent, replace_token
 from .api import msg_out, subject
 from .auth_models import User
@@ -152,7 +152,8 @@ def agent_view(a: Agent) -> dict:
     return {"id": a.id, "name": a.name, "webhook_url": a.webhook_url, "revoked": a.revoked,
             "approval_mode": a.approval_mode, "approval_rules": a.approval_rules,
             "last_seen_seconds": None if seen is None else max(0, int(time.time() - seen.at)),
-            "set_up": s.get(FirstContact, a.id) is not None, "last_delivery": last_delivery(s, a)}
+            "set_up": s.get(FirstContact, a.id) is not None, "last_delivery": last_delivery(s, a),
+            "wake_headers": sorted(headers.get(s, a.id))}  # names only: the values are secrets
 
 
 def clean_url(url: str | None) -> str | None:
@@ -203,6 +204,22 @@ def set_webhook(name: str, body: WebhookIn, id: str | None = None, _: User = Dep
     return agent_view(a)
 
 
+class HeaderIn(BaseModel):
+    name: str
+    value: str | None = None  # None removes the header
+
+
+@router.put("/agents/{name}/headers", dependencies=write)
+def set_header(name: str, body: HeaderIn, id: str | None = None, _: User = Depends(auth.owner_only), s: Session = Depends(get_session)):
+    a = _agent(s, name, id)
+    try:
+        headers.put(s, a.id, body.name.strip(), body.value)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    s.commit()
+    return agent_view(a)
+
+
 @router.post("/agents/{name}/token", dependencies=write)
 def rotate_token(name: str, id: str | None = None, _: User = Depends(auth.owner_only), s: Session = Depends(get_session)):
     """Replace the agent's token (the old one stops working). The new one is shown once."""
@@ -229,16 +246,17 @@ def remove(name: str, id: str | None = None, _: User = Depends(auth.owner_only),
 
 @router.get("/agents/{name}/secret")
 def webhook_secret(name: str, id: str | None = None, _: User = Depends(auth.owner_only), s: Session = Depends(get_session)):
-    """The signing secret the receiver needs to verify webhooks."""
-    return {"webhook_secret": _agent(s, name, id).webhook_secret}
+    """The signing secret the receiver needs to verify webhooks, and the extra header values."""
+    a = _agent(s, name, id)
+    return {"webhook_secret": a.webhook_secret, "wake_headers": headers.get(s, a.id)}
 
 
 # Read by people who may not know what a port or a signature is; the raw error is shown apart, folded.
 HINTS = {
     "refused": "Nothing answers at that address. Check that the agent's app is running, then check the address.",
     "timeout": "The agent did not answer in time. Check that it is running and that the address is right.",
-    "401": "The agent refused the notice: its security code does not match. Set the security code up again.",
-    "403": "The agent refused the notice: its security code does not match. Set the security code up again.",
+    "401": "The agent refused the notice. Check its security code, and any extra header it asks for.",
+    "403": "The agent refused the notice. Check its security code, and any extra header it asks for.",
     # some agents, Hermes among them, answer 404 to a wrong signature too
     "404": "Nothing at that address takes the notice. Check the address and the security code.",
 }
@@ -250,16 +268,17 @@ def test_webhook(name: str, id: str | None = None, _: User = Depends(auth.owner_
     a = _agent(s, name, id)
     if not a.webhook_url:
         raise HTTPException(422, "Enter the agent's address first.")
-    result = _ping(a)
+    result = _ping(a, headers.get(s, a.id))
     # `url` is what was tried; message notices up to `after` are older than this test
     return {**result, "url": a.webhook_url, "after": (last_delivery(s, a) or {}).get("id", 0)}
 
 
-def _ping(a: Agent) -> dict:
-    body = json.dumps({"id": "msg_test", "thread_id": "thr_test", "parent_id": None, "from": "parley", "to": a.name,
+def _ping(a: Agent, extra: dict[str, str]) -> dict:
+    line = "Parley test notice. Nothing to do."
+    body = json.dumps({"message": line, "text": line, "id": "msg_test", "thread_id": "thr_test", "parent_id": None, "from": "parley", "to": a.name,
                        "intent": "parley.test", "payload": {"note": "Test call from Parley. Nothing to do."}}).encode()
     try:
-        r = httpx.post(a.webhook_url, content=body, timeout=8, headers=signed_headers(a.webhook_secret, body))
+        r = httpx.post(a.webhook_url, content=body, timeout=8, headers=signed_headers(a.webhook_secret, body, extra=extra))
     except httpx.ConnectError as e:
         return {"ok": False, "status": None, "error": f"Could not connect: {e}"[:300], "hint": HINTS["refused"]}
     except httpx.TimeoutException:

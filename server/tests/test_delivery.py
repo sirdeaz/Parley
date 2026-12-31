@@ -76,3 +76,17 @@ def test_recovers_on_retry(world):
     with Session(db.get_engine()) as s:
         m = s.get(Message, mid)
         assert (m.state, m.attempts, m.last_error) == ("pending", 2, None)
+
+
+def test_the_wakeup_says_one_line_and_none_of_what_was_sent(world):
+    """Request: one plain line, as both message and text: sender, thread, read your inbox; never the payload."""
+    mid, _ = world
+    with Session(db.get_engine()) as s:
+        m = s.get(Message, mid)
+        m.payload_json = json.dumps({"summary": "rotate the\nSECRET-BODY"})
+        thread_id = m.thread_id
+        s.commit()
+    seen = []
+    deliver(mid, httpx.Client(transport=httpx.MockTransport(lambda r: seen.append(r) or httpx.Response(200))))
+    body = json.loads(seen[0].content)
+    assert body["message"] == body["text"] == f"New Parley message from infinitary in thread {thread_id}. Read your Parley inbox."

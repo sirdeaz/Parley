@@ -15,21 +15,13 @@ prompt (the dashboard's Infinitary setup gives it) must say what to do with it. 
   PARLEY_RECEIVER_PORT   default 9000; PARLEY_RECEIVER_HOST default 127.0.0.1
 """
 import os
-import re
 import shlex
 import subprocess
 from http.server import HTTPServer
 
-from .receiver import make_signed_handler
+from .receiver import clean, make_signed_handler
 
 TIMEOUT = 8  # Parley gives a webhook 10 seconds
-_UNSAFE = re.compile(r"[^A-Za-z0-9_.:@ -]")
-
-
-def clean(value, limit: int = 60) -> str:
-    """Sender-controlled fields become plain, short, harmless text."""
-    return _UNSAFE.sub("?", str(value))[:limit].strip()
-
 
 def note_text(msg: dict) -> str:
     return (f"Parley message {clean(msg.get('id'))} from {clean(msg.get('from'))} "

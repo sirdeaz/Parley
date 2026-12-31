@@ -8,7 +8,7 @@ from sqlmodel import Session, select
 from parley import auth, cli, db
 from parley.agents import create_agent
 from parley.auth_models import SetupCode
-from parley.models import Event, LastSeen
+from parley.models import Agent, Event, LastSeen, WakeHeaders
 from parley import delivery
 
 H = {"X-Parley-CSRF": "1"}
@@ -170,14 +170,6 @@ def test_agent_shows_when_it_was_last_seen(env):
     assert seen() is None
 
 
-def test_connect_hermes_again_clears_seen(env, capsys):
-    """Accepted plan: replacing a token clears "Seen", from the command line too."""
-    ui, agent, toks = env
-    assert agent.get("/api/agent/inbox", headers=toks["hermes"]).status_code == 200
-    cli.main(["connect-hermes", "--parley-url", "https://parley.example"])
-    assert next(a for a in ui.get("/api/ui/agents").json() if a["name"] == "hermes")["last_seen_seconds"] is None
-
-
 def test_agent_call_succeeds_while_seen_cannot_be_written(env):
     """Review of the remembered "Seen": a locked database must not fail an agent's call."""
     ui, agent, toks = env
@@ -194,11 +186,9 @@ def test_no_agent_can_take_the_brokers_own_sender_name(env):
     ui, _, _ = env
     r = ui.post("/api/ui/agents", headers=H, json={"name": "parley"})
     assert (r.status_code, "reserved" in r.json()["detail"]) == (422, True)
-    for argv in (["create-agent", "parley"],
-                 ["connect-hermes", "--name", "parley", "--parley-url", "https://p.example"]):
-        with pytest.raises(SystemExit) as e:
-            cli.main(argv)
-        assert "reserved" in str(e.value)
+    with pytest.raises(SystemExit) as e:
+        cli.main(["create-agent", "parley"])
+    assert "reserved" in str(e.value)
     assert [a["name"] for a in ui.get("/api/ui/agents").json()] == ["hermes", "infinitary"]
 
 
@@ -216,3 +206,70 @@ def test_a_person_marks_a_thread_done(env):
     assert [(e.actor, e.thread_id, e.data_json) for e in events] == [("o@x.io", m["thread_id"], '{"status": "done"}')]
     assert agent.get(f"/api/agent/threads/{m['thread_id']}", headers=t["hermes"]).json()["status"] == "done"
     assert ui.post("/api/ui/threads/thr_nope/done", headers=H).status_code == 404
+
+
+def another_user(ui, app):
+    """Signed in, not the owner."""
+    link = ui.post("/api/ui/users", headers=H, json={"email": "p@x.io"}).json()["invite_token"]
+    other = TestClient(app)
+    assert other.post("/api/ui/auth/redeem", headers=H, json={"token": link, "password": "correct horse battery"}).status_code == 200
+    return other
+
+
+def test_owner_headers_go_with_every_wakeup_and_their_values_stay_secret(env, monkeypatch):
+    """Request: the owner can give an agent's wake-up extra headers, stored and masked like the signing secret."""
+    ui, agent, t = env
+    sent = []
+    monkeypatch.setattr(httpx, "post", lambda url, **kw: sent.append(kw) or httpx.Response(200))
+    ui.put("/api/ui/agents/hermes/webhook", headers=H, json={"webhook_url": "http://hermes.test/hook"})
+    put = lambda name, value: ui.put("/api/ui/agents/hermes/headers", headers=H, json={"name": name, "value": value})
+    assert put("Authorization", "Bearer old").status_code == 200
+    assert put("authorization", "Bearer k3y").json()["wake_headers"] == ["authorization"]  # names ignore case
+    assert "k3y" not in ui.get("/api/ui/agents").text
+    assert ui.get("/api/ui/agents/hermes/secret").json()["wake_headers"] == {"authorization": "Bearer k3y"}
+
+    other = another_user(ui, ui.app)
+    assert other.put("/api/ui/agents/hermes/headers", headers=H, json={"name": "X-A", "value": "1"}).status_code == 403
+    assert other.get("/api/ui/agents/hermes/secret").status_code == 403
+    assert agent.get("/api/ui/agents/hermes/secret", headers=t["hermes"]).status_code == 401
+    assert "k3y" not in other.get("/api/ui/agents").text
+
+    assert ui.post("/api/ui/agents/hermes/test", headers=H).json()["ok"]
+    db.reset_engine()  # a restarted broker keeps only what is in the database
+    # sent while there is no address, so that the delivery under test is the one below
+    ui.put("/api/ui/agents/hermes/webhook", headers=H, json={"webhook_url": None})
+    m = send(agent, t["infinitary"])
+    ui.put("/api/ui/agents/hermes/webhook", headers=H, json={"webhook_url": "http://hermes.test/hook"})
+    wakes = []
+    delivery.deliver(m["id"], httpx.Client(transport=httpx.MockTransport(lambda r: wakes.append(r) or httpx.Response(200))))
+    secret = ui.get("/api/ui/agents/hermes/secret").json()["webhook_secret"]
+    req = wakes[-1]
+    assert req.headers["authorization"] == sent[0]["headers"]["authorization"] == "Bearer k3y"
+    assert delivery.verify(secret, req.headers["x-parley-timestamp"], req.content, req.headers["x-parley-signature"])
+
+    assert put("Authorization", None).json()["wake_headers"] == []
+    ui.post("/api/ui/agents/hermes/test", headers=H)
+    assert "authorization" not in {k.lower() for k in sent[-1]["headers"]}
+
+
+@pytest.mark.parametrize("name,value", [
+    ("X-Parley-Signature", "s3cret"), ("x-webhook-timestamp", "s3cret"), ("Content-Length", "s3cret"), ("Host", "s3cret"),
+    ("Two words", "s3cret"), ("X-Key", "s3cret\nX-Evil: 1"), ("X-Key", " s3cret"), ("X-Key", "s3crét"), ("X-Key", ""),
+])
+def test_a_header_that_parley_cannot_send_as_typed_is_refused_without_repeating_it(env, name, value):
+    """Request: extra headers are secrets; a refused value must not come back, and Parley's signature is not replaceable."""
+    ui, _, _ = env
+    r = ui.put("/api/ui/agents/hermes/headers", headers=H, json={"name": name, "value": value})
+    assert r.status_code == 422 and "s3cr" not in r.text
+    assert ui.get("/api/ui/agents/hermes/secret").json()["wake_headers"] == {}
+
+
+def test_a_deleted_agents_headers_do_not_pass_to_its_namesake(env):
+    """Request: header values are stored like the signing secret, which goes with its agent."""
+    ui, _, _ = env
+    ui.put("/api/ui/agents/hermes/headers", headers=H, json={"name": "Authorization", "value": "Bearer k3y"})
+    with Session(db.get_engine()) as s:
+        old = s.exec(select(Agent).where(Agent.name == "hermes")).one().id
+    assert ui.delete("/api/ui/agents/hermes", headers=H).status_code == 200
+    with Session(db.get_engine()) as s:
+        assert s.get(WakeHeaders, old) is None

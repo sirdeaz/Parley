@@ -10,7 +10,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import Session, delete, select
 
 from .db import get_engine, get_session
-from .models import Agent, EventSubscription, FirstContact, LastSeen, Message
+from .models import Agent, EventSubscription, FirstContact, LastSeen, Message, WakeHeaders
 from .visibility import SYSTEM
 
 
@@ -52,7 +52,7 @@ def backfill_first_contact(s: Session) -> None:
 def delete_agent(s: Session, agent: Agent) -> None:
     """Removes the agent with its key, signing secret and approval rules. Messages stay, addressed by
     name, so a new agent of that name reads them. The caller commits."""
-    for table in (LastSeen, FirstContact):
+    for table in (LastSeen, FirstContact, WakeHeaders):
         s.exec(delete(table).where(table.agent_id == agent.id))
     s.exec(delete(EventSubscription).where(EventSubscription.agent_id == agent.id))
     s.delete(agent)

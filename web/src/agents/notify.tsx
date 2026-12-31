@@ -4,6 +4,7 @@ import { agentPath, api, type Agent } from "../api";
 import { Alert, Button, Field } from "../ui";
 import { Blocks, Choice, Fold, SecretRow, SecretSnippet, Snippet, type Run, type Secrets } from "./parts";
 import { helperCommand, lookWords, timerExample, type Ctx, type Listener, type Template, type Wake } from "./templates";
+import { WakeHeaders } from "./WakeHeaders";
 
 /** `url` is the address tried; `after` the newest message notice Parley knew of when the test ran. */
 export type TestResult = { ok: boolean; status: number | null; error: string | null; hint: string | null; url: string; after: number };
@@ -39,8 +40,10 @@ export function useNotify(agent: Agent, saved: string | null, template: Template
     onSaved(await api<Agent>(agentPath(agent, "/webhook"), { method: "PUT", body: { webhook_url: url } }));
   }
   return {
-    stored: saved, wake, address, listener, fields, done, endpoint, choose,
+    agent, stored: saved, wake, address, listener, fields, done, endpoint, choose,
     result: result && result.url === saved ? result : null,
+    /** A changed header makes the last test result history. */
+    changed: (a: Agent) => { edit(); onSaved(a); },
     setWake: (w: Wake) => { setWake(w); edit(); },
     setAddress: (v: string) => { setAddressValue(v); edit(); },
     setListener: (l: Listener) => { setListener(l); edit(); },
@@ -125,6 +128,7 @@ export function NotifyChoice({ name, owner, template, ctx, n, secrets, run, keys
             {!(keysAbove && template?.keys) && <SecretRow label="Security code (signing secret)" kind="code" copy="Copy code" secrets={secrets} run={run} />}
             {template?.notify && <Blocks items={template.notify(ctx)} secrets={secrets} run={run} />}
           </Fold>
+          <WakeHeaders agent={n.agent} owner={owner} run={run} onSaved={n.changed} />
         </>
       ) : (
         <>

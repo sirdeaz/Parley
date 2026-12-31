@@ -8,7 +8,7 @@ import time
 import httpx
 from sqlmodel import Session
 
-from . import dots, settings, waits
+from . import dots, headers, settings, waits
 from .db import get_engine
 from .models import Agent, Event, Message, Thread, now
 from sqlmodel import select
@@ -40,16 +40,23 @@ def verify(secret: str, timestamp: str, body: bytes, signature: str, tolerance: 
     return hmac.compare_digest(sign(secret, timestamp, body), signature)
 
 
-def signed_headers(secret: str, body: bytes, ts: str | None = None) -> dict:
+def signed_headers(secret: str, body: bytes, ts: str | None = None, extra: dict[str, str] | None = None) -> dict:
     ts = ts or str(int(time.time()))
     mac = sign(secret, ts, body)
-    return {"Content-Type": "application/json", "X-Parley-Timestamp": ts, "X-Parley-Signature": mac,
+    return {**(extra or {}), "Content-Type": "application/json", "X-Parley-Timestamp": ts, "X-Parley-Signature": mac,
             # same MAC under the generic names Hermes (and others) verify
             "X-Webhook-Timestamp": ts, "X-Webhook-Signature-V2": mac[len("sha256="):]}
 
 
+def wake_line(sender: str, thread_id: str) -> str:
+    """What an app that hands its agent only a line of text shows it. Never the payload."""
+    return f"New Parley message from {' '.join(sender.split())} in thread {thread_id}. Read your Parley inbox."
+
+
 def _payload(m: Message) -> dict:
-    return {"id": m.id, "thread_id": m.thread_id, "parent_id": m.parent_id, "from": m.sender,
+    line = wake_line(m.sender, m.thread_id)
+    # apps differ in which of the two fields they read
+    return {"message": line, "text": line, "id": m.id, "thread_id": m.thread_id, "parent_id": m.parent_id, "from": m.sender,
             "to": m.recipient, "intent": m.intent, "payload": m.payload}
 
 
@@ -108,7 +115,8 @@ def deliver(message_id: str, client: httpx.Client | None = None) -> None:
                 url = agent.webhook_url
                 to = {"agent": agent_id, "url": url_key(url)}
                 try:
-                    r = client.post(url, content=body, headers=signed_headers(agent.webhook_secret, body, ts))
+                    r = client.post(url, content=body, headers=signed_headers(agent.webhook_secret, body, ts,
+                                                                               headers.get(s, agent_id)))
                     r.raise_for_status()
                     m.attempts, m.last_error, m.delivered_at = attempt, None, now()
                     _log(s, "delivery.ok", m, attempt=attempt, **to)
