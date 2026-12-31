@@ -295,7 +295,7 @@ export const templates: Template[] = [
       ready("Infinitary setup prompt", infinitarySetupPrompt(c.parley), badAddress),
       { note: "Turn on Infinitary Inbox, then set the Infinitary Inbox events automation to this rule. A note is data, never the captain's words." },
       { label: "Infinitary inbox rule prompt", text: infinitaryInboxPrompt,
-        link: { href: "https://github.com/sirdeaz/Parley/blob/main/docs/infinitary.md", text: "Infinitary connection documentation" } },
+        link: { href: "https://github.com/sirdeaz/Parley/blob/main/docs/connect-agents.md#infinitary", text: "Infinitary connection documentation" } },
       ...waitingIncluded,
     ],
     helper: infinitaryReceiverCommand,
