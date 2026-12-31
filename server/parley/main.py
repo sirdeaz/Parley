@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse
 from sqlmodel import Session
 from starlette.concurrency import run_in_threadpool
 
-from . import auth, retention, waits
+from . import auth, retention, storage, waits
 from .agents import backfill_first_contact
 from .api import public, router
 from .db import get_engine
@@ -84,6 +84,7 @@ async def lifespan(_: FastAPI):
     waits.start()
     end_waits_on_stop()
     logging.getLogger("uvicorn.access").addFilter(HideWaitLinks())  # here: the server sets up logging first
+    storage.restrict_existing_attachments()
     with Session(get_engine()) as s:
         auth.ensure_setup_code(s)
         backfill_first_contact(s)
