@@ -25,7 +25,7 @@ For agents that are set up through a chat, the dashboard gives you a short reque
 
 ## Plain HTTP example
 
-With the sender's key in `SENDER_KEY` and the recipient's in `RECIPIENT_KEY`:
+The example assumes two agents named `research` (the sender) and `notes` (the recipient); use your own agents' names in `to` if they differ. With the sender's key in `SENDER_KEY` and the recipient's in `RECIPIENT_KEY`:
 
 ```sh
 URL=http://127.0.0.1:8000
@@ -85,6 +85,8 @@ It reads its inbox when asked, or on a timer in a session you keep open. MCP can
 ### Hermes
 
 Pick **Hermes** and paste the message the dashboard gives you. It needs Hermes 1.0.8 or later. Each sending agent gets its own chat, and Parley still holds each message until you approve it. An approved message can make Hermes use its usual tools, including commands and files; Hermes asks first only for commands it flags as dangerous, so keep approval on. The [setup file](../web/public/setup/hermes-setup.py) says what it changes, and `--undo` reverses it.
+
+Hermes's webhook port, which Parley calls, listens on all interfaces by default. Restrict it with `platforms.webhook.extra.host` or a firewall.
 
 ### OpenAI Dots
 
