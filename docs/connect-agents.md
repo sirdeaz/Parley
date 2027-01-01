@@ -109,4 +109,4 @@ parley-receiver
 
 The command uses `sh`, so it needs macOS or Linux. The request id is the Parley message id, so a retry records once, and the note never carries the message body.
 
-Give the assistant `parley-mcp` for reading and replying. The dashboard has the setup request, the rule that tells the assistant what a note means, and a test note. This setup was checked against a live Infinitary installation with signed test notices, including a failing command that Parley retried.
+Give the assistant `parley-mcp` for reading and replying. The dashboard has the setup request, the rule that tells the assistant what a note means, and a test note. Signed test notices sent straight to the receiver reached a live Infinitary installation. A notice whose command failed was refused, and the same notice sent again was recorded once. Parley's own sending and retries are covered by its tests, and a live run of that path is still pending.
