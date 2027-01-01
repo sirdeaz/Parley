@@ -48,6 +48,14 @@ class FirstContact(SQLModel, table=True):
     at: float  # unix seconds
 
 
+class WakeHeaders(SQLModel, table=True):
+    """What the owner has Parley send with each wake-up to this agent, such as a key its app asks for.
+    Secret like `webhook_secret`. Its own table: create_all adds tables, never columns."""
+
+    agent_id: str = Field(primary_key=True, foreign_key="agent.id")
+    headers_json: str = "{}"
+
+
 class Thread(SQLModel, table=True):
     id: str = Field(default_factory=lambda: new_id("thr"), primary_key=True)
     status: str = "open"

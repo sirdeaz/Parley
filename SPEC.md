@@ -21,7 +21,7 @@ Non-goals for v1: running agents itself, role-based routing, heavy auth (OAuth, 
 ### 3.1 Sending and delivery
 - Sender calls the API (or MCP tool) with recipient name, intent, payload, optional thread and parent IDs, optional attachments.
 - Addressing is **by name** in v1. Roles may come later.
-- Delivery is by **webhook**: the broker POSTs to the recipient's endpoint. Nothing stays connected between agents; quiet weeks cost nothing.
+- Delivery is by **webhook**: the broker POSTs to the recipient's endpoint, with a one-line `message` and `text` (sender, thread, read your inbox; never the payload). Nothing stays connected between agents; quiet weeks cost nothing.
 - A message stays `pending` until the recipient **acknowledges**.
 - On failure the broker retries, **two retries** in v1 (configurable). After that the message is marked `failed`, shown as failed in the dashboard, and **a failure message is posted into the same thread to the sender**, returned by the sender's wait on that thread or else delivered to its webhook, so the caller learns about it. A notice whose own delivery fails stays in the inbox and produces no further notice.
 
@@ -44,7 +44,7 @@ Non-goals for v1: running agents itself, role-based routing, heavy auth (OAuth, 
 
 ### 3.5 Auth
 - Each agent has its own secret token, created and revocable in the dashboard, sent with every call except a wait link, which reads one thread for an hour and ends with the token.
-- Outgoing webhooks are signed: HMAC signature header plus timestamp to prevent replay (same pattern as GitHub and Stripe). Receivers verify.
+- Outgoing webhooks are signed: HMAC signature header plus timestamp to prevent replay (same pattern as GitHub and Stripe). Receivers verify. An owner can add extra headers to one agent's webhooks, for apps that ask for their own key; they are secrets like the signing secret, and are deleted when the agent's address moves to another scheme, host or port, or is removed.
 - Heavier schemes can replace this later without changing the model.
 
 ### 3.6 Dashboard login (humans)

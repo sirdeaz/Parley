@@ -22,7 +22,7 @@ export function SettingUp({ agent, creds, owner, initial, creating, header, onHe
   const template = templates.find((t) => t.id === picked) ?? null;
   const run = useRun();
   const secrets = useSecrets(agent, creds, owner, run);
-  const n = useNotify(agent, live.webhook_url, template, (a) => { setLive(a); onChanged(); });
+  const n = useNotify(live, live.webhook_url, template, (a) => { setLive(a); onChanged(); });
   const name = agent.name;
 
   const heard = !!live.set_up;

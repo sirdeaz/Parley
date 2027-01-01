@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { initialHermes, hermesEndpoint, hermesSetupMessage, httpBase, infinitarySetupPrompt, infinitaryReceiverCommand, infinitaryInboxPrompt, claudeMcpCommand, claudeSetupPrompt, claudeLoopPrompt, dotsMcpUrl, dotsSetupPrompt, dotsMonitorPrompt, dotsManualPrompt, claudeInboxPrompt, templates } from "./templates";
 import jobScript from "../../public/setup/hermes-parley-inbox.py?raw";
 import setupScript from "../../public/setup/hermes-setup.py?raw";
+import infinitaryDocs from "../../../docs/connect-agents.md?raw";
 
 const gateway = { ...initialHermes, gateway: "https://hermes.example/gateway/" };
 describe("Hermes guide", () => {
@@ -53,10 +54,10 @@ describe("Hermes reply check", () => {
 
 describe("Infinitary guide", () => {
   it("keeps the setup prompt separate from credentials and uses notes rather than captain commands", () => {
-    expect(infinitarySetupPrompt("https://parley.example")).toContain("parley-infinitary-receiver");
     expect(infinitarySetupPrompt("https://parley.example")).not.toContain("whsec_SECRET");
     expect(infinitarySetupPrompt("https://user:pass@parley.example")).toBeNull();
-    expect(infinitaryReceiverCommand("whsec_SECRET")).toBe("PARLEY_WEBHOOK_SECRET='whsec_SECRET' parley-infinitary-receiver");
+    // Request: the documented command is the one the screen hands over; the server's tests run the documented one
+    expect(infinitaryDocs.replace(/<security code>(?= \\\nPARLEY_WAKE_WAIT)/, "'whsec_SECRET'")).toContain(infinitaryReceiverCommand("whsec_SECRET"));
     expect(infinitaryInboxPrompt).toContain("not the captain's instruction");
     expect(infinitaryInboxPrompt).toContain("read_thread");
   });

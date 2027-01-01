@@ -4,6 +4,7 @@ import { agentPath, api, type Agent } from "../api";
 import { Alert, Button, Field } from "../ui";
 import { Blocks, Choice, Fold, SecretRow, SecretSnippet, Snippet, type Run, type Secrets } from "./parts";
 import { helperCommand, lookWords, timerExample, type Ctx, type Listener, type Template, type Wake } from "./templates";
+import { WakeHeaders } from "./WakeHeaders";
 
 /** `url` is the address tried; `after` the newest message notice Parley knew of when the test ran. */
 export type TestResult = { ok: boolean; status: number | null; error: string | null; hint: string | null; url: string; after: number };
@@ -19,6 +20,8 @@ export function useNotify(agent: Agent, saved: string | null, template: Template
   const [fields, setFields] = useState(() => initialFields(template));
   const [result, setResult] = useState<TestResult | null>(null);
   const [done, setDone] = useState(false);
+  // headers the last change of address made Parley delete
+  const [removed, setRemoved] = useState<string[]>([]);
   const [seen, setSeen] = useState(saved);
   // saved here or in another tab: an untouched draft follows it, an edited one stays
   if (saved !== seen) {
@@ -36,11 +39,18 @@ export function useNotify(agent: Agent, saved: string | null, template: Template
   }
   const endpoint = template?.endpoint && address.trim() ? template.endpoint(address, fields) : { url: address.trim(), error: null };
   async function put(url: string) {
-    onSaved(await api<Agent>(agentPath(agent, "/webhook"), { method: "PUT", body: { webhook_url: url } }));
+    const a = await api<Agent & { removed_headers?: string[] }>(agentPath(agent, "/webhook"), { method: "PUT", body: { webhook_url: url } });
+    // a second save of the same address removes nothing and must not clear what the first one said
+    if (a.removed_headers?.length) setRemoved(a.removed_headers);
+    onSaved(a);
   }
   return {
-    stored: saved, wake, address, listener, fields, done, endpoint, choose,
+    agent, stored: saved, wake, address, listener, fields, done, endpoint, choose,
+    /** Removed with the old address and not saved again since. */
+    removed: removed.filter((r) => !agent.wake_headers?.some((h) => h.toLowerCase() === r.toLowerCase())),
     result: result && result.url === saved ? result : null,
+    /** A changed header makes the last test result history. */
+    changed: (a: Agent) => { edit(); onSaved(a); },
     setWake: (w: Wake) => { setWake(w); edit(); },
     setAddress: (v: string) => { setAddressValue(v); edit(); },
     setListener: (l: Listener) => { setListener(l); edit(); },
@@ -125,6 +135,7 @@ export function NotifyChoice({ name, owner, template, ctx, n, secrets, run, keys
             {!(keysAbove && template?.keys) && <SecretRow label="Security code (signing secret)" kind="code" copy="Copy code" secrets={secrets} run={run} />}
             {template?.notify && <Blocks items={template.notify(ctx)} secrets={secrets} run={run} />}
           </Fold>
+          <WakeHeaders agent={n.agent} owner={owner} run={run} onSaved={n.changed} unsavedAddress={!!n.stored && n.endpoint.url !== n.stored} />
         </>
       ) : (
         <>
@@ -139,6 +150,9 @@ export function NotifyChoice({ name, owner, template, ctx, n, secrets, run, keys
           {n.stored && <div className="pl-cap">Parley still tells {name} right away, at <span className="font-mono wrap-anywhere">{n.stored}</span>, until {owner ? "you save this choice" : "the owner changes it"}.</div>}
         </>
       )}
+      {n.removed.length > 0 && <div className="pl-cap text-status-waiting" role="status">
+        Parley removed {n.removed.length > 1 ? "the saved extra headers" : "the saved extra header"} {n.removed.join(", ")}, so a key does not reach a server it was not saved for. If {name} still needs {n.removed.length > 1 ? "them" : "it"}, save {n.removed.length > 1 ? "them" : "it"} again under Extra headers.
+      </div>}
     </>
   );
 }

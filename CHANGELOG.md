@@ -4,6 +4,20 @@ All notable changes are recorded here, following [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+### Added
+
+- An owner can save extra headers, such as `Authorization`, for one agent's notices. They are kept secret and deleted when the agent's address moves to another server or is removed.
+- Every notice carries one line as `message` and `text`: sender, thread and a request to read the inbox, never the payload.
+- `PARLEY_WAKE_WAIT=1` makes `parley-receiver` wait for its command and answer with an error when it fails, so Parley retries.
+
+### Changed
+
+- `parley-receiver` cuts `PARLEY_MESSAGE_ID`, `PARLEY_THREAD_ID`, `PARLEY_FROM` and `PARLEY_INTENT` down to short plain text.
+
+### Removed
+
+- **Breaking:** `parley connect-hermes`. Set an agent up from the dashboard instead.
+
 ## [0.1.0] - 2027-01-01
 
 This initial release includes the features and known gaps listed below.
