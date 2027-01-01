@@ -135,7 +135,7 @@ export function NotifyChoice({ name, owner, template, ctx, n, secrets, run, keys
             {!(keysAbove && template?.keys) && <SecretRow label="Security code (signing secret)" kind="code" copy="Copy code" secrets={secrets} run={run} />}
             {template?.notify && <Blocks items={template.notify(ctx)} secrets={secrets} run={run} />}
           </Fold>
-          <WakeHeaders agent={n.agent} owner={owner} run={run} onSaved={n.changed} />
+          <WakeHeaders agent={n.agent} owner={owner} run={run} onSaved={n.changed} unsavedAddress={!!n.stored && n.address.trim() !== n.stored} />
         </>
       ) : (
         <>

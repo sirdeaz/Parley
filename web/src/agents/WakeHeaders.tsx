@@ -4,8 +4,8 @@ import { agentPath, api, type Agent } from "../api";
 import { Button, Field } from "../ui";
 import { Fold, type Run } from "./parts";
 
-export function WakeHeaders({ agent, owner, run, onSaved }:
-  { agent: Agent; owner: boolean; run: Run; onSaved: (a: Agent) => void }) {
+export function WakeHeaders({ agent, owner, run, onSaved, unsavedAddress }:
+  { agent: Agent; owner: boolean; run: Run; onSaved: (a: Agent) => void; unsavedAddress: boolean }) {
   const [name, setName] = useState("");
   const [value, setValue] = useState("");
   // the values shown right now; one not in here is masked and was not fetched for this screen
@@ -35,6 +35,8 @@ export function WakeHeaders({ agent, owner, run, onSaved }:
         </div>
       ))}
       {owner ? <>
+        {/* saving that address deletes what is saved here, a key typed for the new one included */}
+        {unsavedAddress && <div className="pl-cap text-status-waiting" role="status">Save the new address first. Moving to another server removes saved headers.</div>}
         <Field id="cn-header-name" label="Header name" placeholder="Authorization" autoComplete="off" spellCheck={false} value={name} onChange={(e) => setName(e.target.value)} />
         <Field id="cn-header-value" label="Header value" type="password" autoComplete="new-password" value={value} onChange={(e) => setValue(e.target.value)} />
         {/* the screen's own Save and test buttons leave these two fields behind */}

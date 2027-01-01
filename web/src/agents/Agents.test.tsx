@@ -406,6 +406,19 @@ describe("Agents", () => {
     expect(await screen.findByText(/Parley removed the saved extra header Authorization/)).toBeInTheDocument();
   });
 
+  // Review finding: a key typed for a new address is deleted by saving that address, so the screen says which comes first
+  it("says to save a changed address before saving a header", async () => {
+    const user = userEvent.setup();
+    await open(user, connected, owner);
+    await user.click(box("New messages").getByRole("button", { name: "Change" }));
+    const hint = () => screen.queryByText(/Save the new address first/);
+    expect(hint()).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText("Address where Parley can reach bosun"), "x");
+    expect(hint()).toBeInTheDocument();
+    await user.click(button("Save"));
+    await waitFor(() => expect(hint()).not.toBeInTheDocument());
+  });
+
   // Accepted plan: the secret is fetched only on Show or Copy. Owner's choice: copy it another way, still hidden.
   it("copies the hidden security code where the browser has no clipboard, and keeps it hidden", async () => {
     const user = userEvent.setup();
