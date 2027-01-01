@@ -2,6 +2,7 @@
 import json
 import re
 
+import httpx
 from sqlmodel import Session
 
 from .models import WakeHeaders
@@ -44,3 +45,24 @@ def put(s: Session, agent_id: str, name: str, value: str | None) -> None:
     row = s.get(WakeHeaders, agent_id) or WakeHeaders(agent_id=agent_id)
     row.headers_json = json.dumps(kept)
     s.add(row)
+
+
+def same_server(old: str, new: str) -> bool:
+    """Whether two wake-up addresses lead to one server: scheme, host and port. A header is a key for the
+    server it was saved for, so it must not follow the agent to another."""
+    if old == new:
+        return True
+    try:
+        # the parser that sends the wake-up, so that both read the address alike
+        a, b = httpx.URL(old), httpx.URL(new)
+    except httpx.InvalidURL:
+        return False
+    return (a.scheme, a.host, a.port) == (b.scheme, b.host, b.port)
+
+
+def clear(s: Session, agent_id: str) -> list[str]:
+    """Removes all of an agent's headers and returns their names. The caller commits."""
+    names = sorted(get(s, agent_id))
+    if names:
+        s.delete(s.get(WakeHeaders, agent_id))
+    return names

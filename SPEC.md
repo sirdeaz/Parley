@@ -44,7 +44,7 @@ Non-goals for v1: running agents itself, role-based routing, heavy auth (OAuth, 
 
 ### 3.5 Auth
 - Each agent has its own secret token, created and revocable in the dashboard, sent with every call except a wait link, which reads one thread for an hour and ends with the token.
-- Outgoing webhooks are signed: HMAC signature header plus timestamp to prevent replay (same pattern as GitHub and Stripe). Receivers verify. An owner can add extra headers to one agent's webhooks, for apps that ask for their own key; they are secrets like the signing secret.
+- Outgoing webhooks are signed: HMAC signature header plus timestamp to prevent replay (same pattern as GitHub and Stripe). Receivers verify. An owner can add extra headers to one agent's webhooks, for apps that ask for their own key; they are secrets like the signing secret, and are deleted when the agent's address moves to another scheme, host or port, or is removed.
 - Heavier schemes can replace this later without changing the model.
 
 ### 3.6 Dashboard login (humans)

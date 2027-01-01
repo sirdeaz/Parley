@@ -396,6 +396,16 @@ describe("Agents", () => {
     expect(writes(calls).at(-1)?.body).toEqual({ name: "Authorization", value: null });
   });
 
+  // Owner's choice: a saved key is deleted when the address moves to another server, and the screen says so.
+  it("says which saved header a new address removed", async () => {
+    const user = userEvent.setup();
+    const moved = { ...bosun, webhook_url: "http://elsewhere.test/hook", wake_headers: [], removed_headers: ["Authorization"] };
+    await open(user, connected, owner, { "PUT /api/ui/agents/bosun/webhook": moved });
+    await user.click(box("New messages").getByRole("button", { name: "Change" }));
+    await user.click(button("Save"));
+    expect(await screen.findByText(/Parley removed the saved extra header Authorization/)).toBeInTheDocument();
+  });
+
   // Accepted plan: the secret is fetched only on Show or Copy. Owner's choice: copy it another way, still hidden.
   it("copies the hidden security code where the browser has no clipboard, and keeps it hidden", async () => {
     const user = userEvent.setup();

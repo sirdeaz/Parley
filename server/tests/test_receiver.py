@@ -114,8 +114,8 @@ def test_the_documented_infinitary_command_notes_the_message_without_its_body(tm
     """Request: the Infinitary wake-up is a parley-receiver command running
     infinitary-axi note --source parley --request-id <message id>, no body in the note."""
     doc = (Path(__file__).resolve().parents[2] / "docs" / "connect-agents.md").read_text()
-    block = next(b for b in doc.split("```") if "PARLEY_WAKE_COMMAND=" in b)
-    words = shlex.split(block.replace("\\\n", " "))
+    block = next(b for b in doc.split("```") if "PARLEY_WAKE_COMMAND=" in b and "infinitary-axi" in b)
+    words = shlex.split(block.removeprefix("sh\n").replace("<security code>", "x").replace("\\\n", " "))
     settings = dict(w.split("=", 1) for w in words[:-1])
     assert words[-1] == "parley-receiver" and settings["PARLEY_WAKE_WAIT"] == "1"
     log = tmp_path / "calls.jsonl"

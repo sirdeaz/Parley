@@ -221,6 +221,7 @@ def test_owner_headers_go_with_every_wakeup_and_their_values_stay_secret(env, mo
     ui, agent, t = env
     sent = []
     monkeypatch.setattr(httpx, "post", lambda url, **kw: sent.append(kw) or httpx.Response(200))
+    m = send(agent, t["infinitary"])  # before there is an address, so the delivery under test is the one below
     ui.put("/api/ui/agents/hermes/webhook", headers=H, json={"webhook_url": "http://hermes.test/hook"})
     put = lambda name, value: ui.put("/api/ui/agents/hermes/headers", headers=H, json={"name": name, "value": value})
     assert put("Authorization", "Bearer old").status_code == 200
@@ -236,10 +237,6 @@ def test_owner_headers_go_with_every_wakeup_and_their_values_stay_secret(env, mo
 
     assert ui.post("/api/ui/agents/hermes/test", headers=H).json()["ok"]
     db.reset_engine()  # a restarted broker keeps only what is in the database
-    # sent while there is no address, so that the delivery under test is the one below
-    ui.put("/api/ui/agents/hermes/webhook", headers=H, json={"webhook_url": None})
-    m = send(agent, t["infinitary"])
-    ui.put("/api/ui/agents/hermes/webhook", headers=H, json={"webhook_url": "http://hermes.test/hook"})
     wakes = []
     delivery.deliver(m["id"], httpx.Client(transport=httpx.MockTransport(lambda r: wakes.append(r) or httpx.Response(200))))
     secret = ui.get("/api/ui/agents/hermes/secret").json()["webhook_secret"]
@@ -262,6 +259,22 @@ def test_a_header_that_parley_cannot_send_as_typed_is_refused_without_repeating_
     r = ui.put("/api/ui/agents/hermes/headers", headers=H, json={"name": name, "value": value})
     assert r.status_code == 422 and "s3cr" not in r.text
     assert ui.get("/api/ui/agents/hermes/secret").json()["wake_headers"] == {}
+
+
+@pytest.mark.parametrize("new,kept", [
+    ("http://hermes.test/other?x=1", True), ("http://Hermes.TEST:80/hook", True),
+    ("https://hermes.test/hook", False), ("http://other.test/hook", False), ("http://hermes.test:8644/hook", False),
+    (None, False),
+])
+def test_saved_headers_do_not_follow_an_agent_to_another_server(env, new, kept):
+    """Owner's choice: delete the key when the address moves to another server, or is removed."""
+    ui, _, _ = env
+    move = lambda url: ui.put("/api/ui/agents/hermes/webhook", headers=H, json={"webhook_url": url}).json()
+    ui.put("/api/ui/agents/hermes/headers", headers=H, json={"name": "Authorization", "value": "Bearer k3y"})
+    assert move("http://hermes.test/hook")["removed_headers"] == []  # the first address keeps what was saved for it
+    assert move(new)["removed_headers"] == ([] if kept else ["Authorization"])
+    left = ui.get("/api/ui/agents/hermes/secret").json()["wake_headers"]
+    assert left == ({"Authorization": "Bearer k3y"} if kept else {})
 
 
 def test_a_deleted_agents_headers_do_not_pass_to_its_namesake(env):

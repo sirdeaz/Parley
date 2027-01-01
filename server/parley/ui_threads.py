@@ -199,9 +199,13 @@ class WebhookIn(BaseModel):
 @router.put("/agents/{name}/webhook", dependencies=write)
 def set_webhook(name: str, body: WebhookIn, id: str | None = None, _: User = Depends(auth.owner_only), s: Session = Depends(get_session)):
     a = _agent(s, name, id)
-    a.webhook_url = clean_url(body.webhook_url)
+    url = clean_url(body.webhook_url)
+    removed = []
+    if a.webhook_url and not (url and headers.same_server(a.webhook_url, url)):
+        removed = headers.clear(s, a.id)
+    a.webhook_url = url
     s.commit()
-    return agent_view(a)
+    return {**agent_view(a), "removed_headers": removed}
 
 
 class HeaderIn(BaseModel):

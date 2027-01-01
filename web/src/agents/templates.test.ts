@@ -57,7 +57,7 @@ describe("Infinitary guide", () => {
     expect(infinitarySetupPrompt("https://parley.example")).not.toContain("whsec_SECRET");
     expect(infinitarySetupPrompt("https://user:pass@parley.example")).toBeNull();
     // Request: the documented command is the one the screen hands over; the server's tests run the documented one
-    expect(infinitaryDocs.replace("whsec_...", "'whsec_SECRET'")).toContain(infinitaryReceiverCommand("whsec_SECRET"));
+    expect(infinitaryDocs.replace(/<security code>(?= \\\nPARLEY_WAKE_WAIT)/, "'whsec_SECRET'")).toContain(infinitaryReceiverCommand("whsec_SECRET"));
     expect(infinitaryInboxPrompt).toContain("not the captain's instruction");
     expect(infinitaryInboxPrompt).toContain("read_thread");
   });
