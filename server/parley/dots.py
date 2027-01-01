@@ -7,6 +7,7 @@ import json
 import secrets
 import socket
 import time
+import zlib
 from datetime import datetime, timezone
 
 import httpx
@@ -24,6 +25,17 @@ EVENT = {
                       "properties": {k: {"type": "string"} for k in ("message_id", "thread_id")},
                       "required": ["message_id", "thread_id"]},
 }
+
+
+def gunzip(data, limit):
+    inflater = zlib.decompressobj(wbits=16 + zlib.MAX_WBITS)
+    try:
+        plain = inflater.decompress(data, limit + 1)
+    except zlib.error as exc:
+        raise ValueError("Invalid gzip response") from exc
+    if len(plain) > limit or not inflater.eof:
+        raise ValueError("Oversized or truncated response")
+    return plain
 
 
 def post(sub, event_id, payload):
@@ -46,7 +58,8 @@ def post(sub, event_id, payload):
                   for k in keys]
     headers = {"Host": url.raw_host.decode(), "Content-Type": "application/json",
                "webhook-id": event_id, "webhook-timestamp": ts,
-               "webhook-signature": " ".join(signatures), "X-MCP-Subscription-Id": sub.id}
+               "webhook-signature": " ".join(signatures), "X-MCP-Subscription-Id": sub.id,
+               "Accept-Encoding": "identity"}
     with httpx.Client(trust_env=False, timeout=8) as client:
         with client.stream("POST", url.copy_with(host=str(addresses[0])), headers=headers,
                            content=body, extensions={"sni_hostname": url.host}) as response:
@@ -57,6 +70,10 @@ def post(sub, event_id, payload):
                 data.extend(chunk)
                 if len(data) > 4096:
                     raise ValueError("Oversized response")
+            # A receiver may compress although asked not to. Decoded here, not by iter_bytes,
+            # which would inflate a whole chunk before the size could be checked.
+            if response.headers.get("Content-Encoding", "").lower() == "gzip":
+                data = gunzip(data, 4096)
             result = json.loads(data)
             return response.status_code, result.get("challenge") if isinstance(result, dict) else None
 

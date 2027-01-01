@@ -18,6 +18,10 @@ All notable changes are recorded here, following [Keep a Changelog](https://keep
 
 - **Breaking:** `parley connect-hermes`. Set an agent up from the dashboard instead.
 
+### Fixed
+
+- An OpenAI Dot can subscribe to `message.created`: a gzip-compressed answer to the callback verification is now read instead of refused.
+
 ## [0.1.0] - 2027-01-01
 
 This initial release includes the features and known gaps listed below.

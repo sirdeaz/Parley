@@ -1,11 +1,14 @@
+import gzip
 import json
 import time
+from contextlib import contextmanager
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import Session
 
-from parley import db
+from parley import db, dots
 from parley.agents import create_agent
 
 H = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
@@ -145,3 +148,31 @@ def test_dot_callback_security(env, monkeypatch):
 
     monkeypatch.setattr(httpx.Client, "stream", stream)
     assert subscribe()["error"]["code"] == -32015
+
+
+# Intent: a Dot's subscription succeeds when the callback's answer is gzip-compressed, as ChatGPT's
+# is, and the size limit still applies to what it decompresses to.
+@pytest.mark.parametrize("encode, accepted", [
+    (gzip.compress, True),
+    (lambda body: gzip.compress(body + b" " * 100_000), False),  # a few hundred bytes on the wire
+    (lambda body: gzip.compress(body)[:-8], False),  # cut off before the gzip trailer
+    (lambda body: body, False),  # labelled gzip but is not
+], ids=["gzip", "inflates-past-limit", "truncated", "not-gzip"])
+def test_dot_callback_gzip_answer(env, monkeypatch, encode, accepted):
+    c, t = env
+    monkeypatch.setattr(dots.socket, "getaddrinfo", lambda *a, **kw: [(0, 0, 0, "", ("1.1.1.1", 443))])
+
+    @contextmanager
+    def stream(client, method, url, *, content, headers, extensions):
+        assert headers["Accept-Encoding"] == "identity"
+        answer = json.dumps({"challenge": json.loads(content)["challenge"]}).encode()
+        yield httpx.Response(200, headers={"Content-Encoding": "gzip"},
+                             stream=httpx.ByteStream(encode(answer)))
+
+    monkeypatch.setattr(httpx.Client, "stream", stream)
+    reply = rpc(c, t["hermes"], "events/subscribe", {"name": "message.created", "delivery": {
+        "mode": "webhook", "url": "https://callback.example/notify", "secret": "whsec_" + "A" * 44}}).json()
+    if accepted:
+        assert reply["result"]["id"].startswith("sub_")
+    else:
+        assert reply["error"]["code"] == -32015
