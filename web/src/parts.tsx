@@ -36,9 +36,13 @@ export function Chip({ tone, children, small }: { tone: "open" | "waiting" | "pr
   return <span className={`pl-chip ${small ? "pl-chip-sm" : ""} pl-chip-${tone}`}><span className="pl-dot" />{children}</span>;
 }
 
-export function ago(iso: string, now = Date.now()): string {
+function withTimeZone(iso: string): string {
   // The API sends UTC without a zone marker in some fields; treat bare timestamps as UTC.
-  const t = Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(iso) ? iso : iso + "Z");
+  return /[zZ]|[+-]\d\d:?\d\d$/.test(iso) ? iso : iso + "Z";
+}
+
+export function ago(iso: string, now = Date.now()): string {
+  const t = Date.parse(withTimeZone(iso));
   const s = Math.max(0, Math.round((now - t) / 1000));
   if (s < 45) return "just now";
   if (s < 3600) return `${Math.round(s / 60)} min ago`;
@@ -53,9 +57,13 @@ export function StatusChip({ status, small }: { status: keyof typeof STATUS_TONE
   return <Chip tone={STATUS_TONE[status]} small={small}>{STATUS_LABEL[status]}</Chip>;
 }
 
-export function hhmm(iso: string): string {
-  const t = new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(iso) ? iso : iso + "Z");
-  return t.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+export function formatTimestamp(iso: string, now = new Date()): string {
+  const t = new Date(withTimeZone(iso));
+  const today = t.getFullYear() === now.getFullYear() && t.getMonth() === now.getMonth() && t.getDate() === now.getDate();
+  const time: Intl.DateTimeFormatOptions = { hour: "2-digit", minute: "2-digit" };
+  return today
+    ? t.toLocaleTimeString(undefined, time)
+    : t.toLocaleString(undefined, { ...time, year: "numeric", month: "short", day: "numeric" });
 }
 
 export function bytes(n: number): string {
