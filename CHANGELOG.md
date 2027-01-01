@@ -17,6 +17,7 @@ All notable changes are recorded here, following [Keep a Changelog](https://keep
 ### Removed
 
 - **Breaking:** `parley connect-hermes`. Set an agent up from the dashboard instead.
+- **Breaking:** `parley-infinitary-receiver`. Run `parley-receiver` with the Infinitary note command shown in the connection guide; the signing secret stays the same.
 
 ### Fixed
 
