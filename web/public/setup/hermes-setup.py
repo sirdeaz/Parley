@@ -147,13 +147,13 @@ def setup(args):
     if configured(f"platforms.webhook.extra.routes.{args.route}", gateway):
         stop(f"Nothing was changed. The webhook route '{args.route}' is written in config.yaml, which this cannot "
              f"edit safely. Tell the user, and with their yes add 'cron_job: {JOB}' to that route yourself, "
-             "or run this again with another --route name and give Parley that route's address.")
+             "or run this again with another --route name and give Parley the address it prints.")
 
     # 'webhook subscribe' keeps a route's old profile, and takes over another profile's route without a word
     if taken and taken.get("profile", "default") != (shared or "default"):
         stop(f"Nothing was changed. The webhook route '{args.route}' already serves the Hermes profile "
-             f"'{taken.get('profile', 'default')}'. Tell the user: give this connection another Route name in Parley "
-             "under step 2, Technical settings, then send the new message.")
+             f"'{taken.get('profile', 'default')}'. Run this again with --route and another name, and give Parley "
+             "the address it prints.")
 
     script = download(parley, env["PARLEY_TOKEN"])
     # read from config.yaml alone: WEBHOOK_ENABLED in .env starts the receiver but 'webhook subscribe' still refuses
@@ -192,7 +192,7 @@ def setup(args):
         print(f"NEXT: Hermes must restart once ({', '.join(restart)}). Ask the user, then run 'hermes gateway restart'. "
               "If that is refused here, ask them to restart Hermes (quit and reopen it, or restart its container).")
     print("TELL THE USER, with the <...> part filled in:")
-    print(f"  1. In Parley, step 2, keep 'Right away', enter {address} and press Save.")
+    print(f"  1. In Parley, step 2, choose 'Right away', enter {address} and press Save.")
     print("  2. Parley holds each message until they approve it. An approved message lands in the chat for the agent "
           "that sent it, where Hermes can act on it with its usual tools.")
     print("  To undo: run this file with --undo.")

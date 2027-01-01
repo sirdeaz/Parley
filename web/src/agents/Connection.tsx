@@ -18,10 +18,9 @@ export function Connection({ agent, creds, owner, header, onToken, onChanged, on
   const [keyDone, setKeyDone] = useState(false);
   const run = useRun();
   const secrets = useSecrets(agent, creds, owner, run);
-  const n = useNotify(live, live.webhook_url, null, (a) => { setLive(a); onChanged(); });
+  const n = useNotify(live, live.webhook_url, (a) => { setLive(a); onChanged(); });
   const name = agent.name;
   const parley = httpBase(parleyInput);
-  const ctx = { name, parley: parley ?? "", address: n.address, fields: n.fields };
 
   const heardAt = live.last_seen_seconds;
   const delivery = live.last_delivery;
@@ -120,9 +119,9 @@ export function Connection({ agent, creds, owner, header, onToken, onChanged, on
             {owner && <Button variant="outline" small aria-expanded={editing} onClick={() => setEditing(!editing)}>{editing ? "Close" : "Change"}</Button>}
           </div>
           {editing && <>
-            <NotifyChoice name={name} owner={owner} template={null} ctx={ctx} n={n} secrets={secrets} run={run} />
+            <NotifyChoice name={name} owner={owner} n={n} secrets={secrets} run={run} />
             {n.wake === "call" && <>
-              <Button variant="outline" disabled={!!run.busy || !n.endpoint.url} onClick={() => n.saveAndTest(run)}>{run.busy === "test" ? "Sending…" : "Send a test notice"}</Button>
+              <Button variant="outline" disabled={!!run.busy || !n.url} onClick={() => n.saveAndTest(run)}>{run.busy === "test" ? "Sending…" : "Send a test notice"}</Button>
               <div className="pl-cap">Sending a test saves the address first.</div>
               {run.failure("test")}
               <TestOutcome result={result} />

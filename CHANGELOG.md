@@ -13,6 +13,8 @@ All notable changes are recorded here, following [Keep a Changelog](https://keep
 ### Changed
 
 - `parley-receiver` cuts `PARLEY_MESSAGE_ID`, `PARLEY_THREAD_ID`, `PARLEY_FROM` and `PARLEY_INTENT` down to short plain text.
+- The dashboard has one way to set an agent up, with no app to pick. Commands and prompts for Hermes, Infinitary, Claude Code, OpenAI Dots and OpenClaw are examples under it.
+- When the Parley address is plain HTTP or private, setup asks where the agent runs and offers an online agent no request with that address.
 
 ### Removed
 

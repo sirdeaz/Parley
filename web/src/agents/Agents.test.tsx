@@ -13,14 +13,14 @@ const connected: Agent = { ...bosun, set_up: true, last_seen_seconds: 120, last_
 /** What creating an agent answers. */
 const created = (name: string) => ({ ...bosun, id: `agt_${name}`, name, webhook_url: null, set_up: false, token: "pty_SECRET", webhook_secret: "whsec_SIGN" });
 const box = (name: string | RegExp) => within(screen.getByRole("region", { name }));
-const PICKS = ["Hermes", "Infinitary", "Claude Code", "OpenAI Dots", "Another app"];
-const picks = () => screen.queryByRole("group", { name: "Which app is it?" });
+const steps = () => screen.queryByRole("region", { name: /^1\. Connect/ });
+// the test page is served from a private address, so Parley asks where the agent runs before naming it
+const onMyNetwork = (user: User) => user.click(button("On my computer or network"));
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 type User = ReturnType<typeof userEvent.setup>;
-async function add(user: User, name: string, app = "Another app") {
+async function add(user: User, name: string) {
   await user.click(await screen.findByRole("button", { name: "Add" }));
   await user.type(screen.getByLabelText("Short name"), name);
-  await user.click(button(app));
   await user.click(button(`Add ${name.toLowerCase()}`));
 }
 async function open(user: User, agent: Agent, me = owner, handlers: Record<string, unknown> = {}) {
@@ -120,22 +120,21 @@ describe("Agents", () => {
     expect(writes(calls)).toEqual([{ url: "/api/ui/agents/bosun?id=agt_bosun", method: "DELETE", body: undefined }]);
   });
 
-  // Request: "templates show only when adding an agent and on Finish setting up, until the agent first
-  // reaches Parley"; on reopening, no template is preselected.
-  it("offers the templates, none picked, to an agent that has not reached Parley", async () => {
+  // Request: the setup steps show on Finish setting up until the agent first reaches Parley, the same for every app.
+  it("offers the setup steps, with no app to pick, to an agent that has not reached Parley", async () => {
     const user = userEvent.setup();
     await open(user, bosun);
-    expect(within(picks()!).getAllByRole("button").map((b) => [b.textContent, b.getAttribute("aria-pressed")])).toEqual(PICKS.map((p) => [p, "false"]));
+    expect(steps()).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Which app is it?" })).not.toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Finish setting up" })).toHaveAttribute("aria-selected", "true");
   });
 
   // Request: a set-up agent gets a Connection screen without templates. Card answer: the tab is "Connection".
-  it("gives a set-up agent a Connection tab and no templates", async () => {
+  it("gives a set-up agent a Connection tab and no setup steps", async () => {
     const user = userEvent.setup();
     const calls = await open(user, connected);
     expect(screen.getAllByRole("tab").map((t) => [t.textContent, t.getAttribute("aria-selected")])).toEqual([["Connection", "true"], ["Approvals", "false"]]);
-    expect(picks()).not.toBeInTheDocument();
-    for (const app of PICKS) expect(screen.queryByRole("button", { name: app })).not.toBeInTheDocument();
+    expect(steps()).not.toBeInTheDocument();
     expect(screen.queryByLabelText("auth header")).not.toBeInTheDocument();
     await user.click(button("Show technical details"));
     expect(screen.getByLabelText("auth header").textContent).toBe("Authorization: Bearer YOUR_ACCESS_KEY");
@@ -156,6 +155,7 @@ describe("Agents", () => {
     render(<Agents me={owner} />);
     await add(user, "purser");
     expect(screen.queryByRole("tab")).not.toBeInTheDocument();
+    await onMyNetwork(user);
     expect(screen.getByLabelText("auth header").textContent).toBe("Authorization: Bearer pty_••••••••");
     await user.click(button(/^Right away/));
     await user.type(screen.getByLabelText("Address where Parley can reach purser"), "http://10.0.0.7:8644/hook");
@@ -166,118 +166,97 @@ describe("Agents", () => {
     expect(calls.find((c) => c.method === "PUT")).toMatchObject({ url: "/api/ui/agents/purser/webhook?id=agt_purser", body: { webhook_url: "http://10.0.0.7:8644/hook" } });
   });
 
-  it("guides a new Hermes agent, keeps secrets hidden, and saves only on a press", async () => {
+  // Request (PARL-52): one path for every app. The address an agent's setup reports is saved as typed, and an
+  // example's message follows the route and profile it names.
+  it("saves the address as typed only on a press, and keeps secrets hidden", async () => {
+    const address = "https://hermes.lan:8644/p/luke/webhooks/parley";
     const calls = mock({
       "POST /api/ui/agents": created("luke"),
-      "POST /api/ui/agents/luke/test": { ok: true, status: 200, error: null, hint: null, url: "https://hermes.lan:8644/p/luke/webhooks/parley", after: 0 },
+      "POST /api/ui/agents/luke/test": { ok: true, status: 200, error: null, hint: null, url: address, after: 0 },
     });
     const user = userEvent.setup();
     render(<Agents me={owner} />);
-    await add(user, "luke", "Hermes");
+    await add(user, "luke");
+    await onMyNetwork(user);
     expect(await screen.findByLabelText("Access key")).toHaveTextContent("••••••••");
-    await user.click(button("Shared by profiles"));
-    await user.type(screen.getByLabelText("Hermes profile name"), "luke");
-    await user.type(screen.getByLabelText("Address where Parley can reach luke"), "https://hermes.lan:8644");
-    const address = "https://hermes.lan:8644/p/luke/webhooks/parley";
-    expect(screen.getByLabelText("address Parley will call").textContent).toBe(address);
-    expect(screen.getByLabelText("setup request").textContent).toContain("--shared-gateway luke\n");
+    await user.click(button(/^Right away/));
+    await user.type(screen.getByLabelText("Address where Parley can reach luke"), address);
+    expect(screen.getByLabelText("Hermes setup message").textContent).toContain("--shared-gateway luke\n");
     expect(document.body).not.toHaveTextContent(/pty_SECRET|whsec_SIGN/);
     expect(writes(calls)).toHaveLength(1);
     await user.click(button("Send a test notice"));
     expect(await screen.findByText(/It does not show that the agent has read or answered anything/)).toBeInTheDocument();
     expect(calls.find((c) => c.method === "PUT")?.body).toEqual({ webhook_url: address });
-    // Review finding: the field keeps the gateway while Parley saves the route built from it; nothing is left to save
     expect(screen.queryByText(/Save the new address first/)).not.toBeInTheDocument();
     expect(calls.filter((c) => c.url.includes("/token") || c.url.includes("/approval"))).toHaveLength(0);
   });
 
-  // Request: only the owner changes things; a guide can still be read.
-  it("lets a non-owner read a guide without secrets or changes", async () => {
+  // Request: only the owner changes things; the setup can still be read.
+  it("lets a non-owner read the setup without secrets or changes", async () => {
     const user = userEvent.setup();
     const calls = await open(user, bosun, { ...owner, is_owner: false });
-    await user.click(button("Hermes"));
-    expect(screen.getByLabelText("setup request").textContent).toContain("/setup/hermes-setup.py\n");
+    await onMyNetwork(user);
+    expect(screen.getByLabelText("setup request")).toBeInTheDocument();
+    expect(screen.getByLabelText("Hermes setup message").textContent).toContain("/setup/hermes-setup.py\n");
     expect(screen.getByLabelText("Address where Parley can reach bosun")).toHaveValue(bosun.webhook_url);
     expect(screen.queryByRole("button", { name: /^(Show|Save|Send a test|Delete|Block|Lost the key)/ })).not.toBeInTheDocument();
     expect(writes(calls)).toEqual([]);
     expect(readsSecret(calls)).toBe(false);
   });
 
-  // Accepted plan: picking a template writes nothing and keeps a saved address.
-  it("opens a guide without altering the saved address or the key", async () => {
+  // Accepted plan: reading the setup writes nothing and keeps a saved address.
+  it("opens the examples without altering the saved address or the key", async () => {
     const user = userEvent.setup();
     const calls = await open(user, bosun);
-    for (const app of ["Hermes", "Another app"]) {
-      await user.click(button(app));
-      expect(screen.getByLabelText("Address where Parley can reach bosun")).toHaveValue(bosun.webhook_url);
-    }
+    await onMyNetwork(user);
+    await user.click(screen.getByText("Examples for particular apps"));
+    await user.click(screen.getByText("Claude Code"));
+    expect(screen.getByLabelText("Address where Parley can reach bosun")).toHaveValue(bosun.webhook_url);
     expect(writes(calls)).toEqual([]);
     expect(readsSecret(calls)).toBe(false);
   });
 
-  it("guides Infinitary through the local program, helper and inbox rule without saving", async () => {
+  // Request: keep each product's useful commands and prompts, without its credentials.
+  it("keeps every example's commands and prompts, none holding a secret", async () => {
     const calls = mock({ "POST /api/ui/agents": created("mate") });
     const user = userEvent.setup();
     render(<Agents me={owner} />);
-    await add(user, "mate", "Infinitary");
-    expect(await screen.findByLabelText("local command config")).toHaveTextContent("parley-mcp");
-    expect(screen.getByLabelText("helper command")).toHaveTextContent("infinitary-axi note");
-    expect(screen.getByLabelText("Infinitary inbox rule prompt")).toHaveTextContent("not the captain's instruction");
-    expect(screen.getByLabelText("Infinitary test note")).toHaveTextContent("--source parley --request-id");
-    expect(document.body).not.toHaveTextContent(/pty_SECRET|whsec_SIGN/);
-    expect(writes(calls)).toHaveLength(1);
-    await user.type(screen.getByLabelText("Address of mate's helper"), "https://mate.lan:9000/");
-    await user.click(button("Save"));
-    expect(await screen.findByText("Saved.")).toBeInTheDocument();
-    expect(calls.find((c) => c.method === "PUT")?.body).toEqual({ webhook_url: "https://mate.lan:9000/" });
-  });
-
-  it("uses Claude Code's credential-free setup and starts with only when asked", async () => {
-    const calls = mock({ "POST /api/ui/agents": created("claude") });
-    const user = userEvent.setup();
-    render(<Agents me={owner} />);
-    await add(user, "claude", "Claude Code");
-    const command = await screen.findByLabelText("Claude Code MCP setup command");
-    expect(command).toHaveTextContent("claude mcp add-json --scope local parley");
-    expect(command).toHaveTextContent("Bearer ${PARLEY_TOKEN}");
-    expect(button(/^Only when you ask/)).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByLabelText("Claude Code inbox prompt")).toHaveTextContent("read_inbox");
-    expect(screen.getByLabelText("Optional Claude Code session loop")).toHaveTextContent("/loop 5m");
-    expect(screen.getByText(/there is no offline wake-up/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Send a test notice" })).not.toBeInTheDocument();
-    expect(writes(calls)).toHaveLength(1);
-  });
-
-  it("asks for an HTTPS Parley address for Dots and keeps credentials out of its prompts", async () => {
-    const calls = mock({ "POST /api/ui/agents": created("dot") });
-    const user = userEvent.setup();
-    render(<Agents me={owner} />);
-    await add(user, "dot", "OpenAI Dots");
-    const address = await screen.findByLabelText("Parley address, as dot reaches it");
-    await user.clear(address);
-    await user.type(address, "http://local.example");
-    expect(screen.queryByLabelText("OpenAI Dots plugin MCP address")).not.toBeInTheDocument();
+    await add(user, "mate");
+    const address = await screen.findByLabelText("Parley address, as mate reaches it");
     await user.clear(address);
     await user.type(address, "https://parley.example");
-    expect(screen.getByLabelText("OpenAI Dots plugin MCP address")).toHaveTextContent("https://parley.example/mcp");
+    const holds = {
+      "Infinitary local command config": "parley-mcp",
+      "Infinitary receiver command": "infinitary-axi note",
+      "Infinitary inbox rule prompt": "not the captain's instruction",
+      "Infinitary test note": "--source parley --request-id",
+      "Claude Code MCP setup command": "claude mcp add-json --scope local parley",
+      "Claude Code inbox prompt": "read_inbox",
+      "Optional Claude Code session loop": "/loop 5m",
+      "OpenAI Dots plugin MCP address": "https://parley.example/mcp",
+      "OpenAI Dots monitor prompt": "message.created",
+      "OpenAI Dots manual inbox prompt": "read_inbox",
+      "OpenAI Dots stop monitoring": "unsubscribe",
+      "OpenClaw wake address": "/hooks/wake",
+    };
+    for (const [label, text] of Object.entries(holds)) expect(screen.getByLabelText(label)).toHaveTextContent(text);
     expect(screen.getByLabelText("OpenAI Dots setup prompt")).not.toHaveTextContent(/pty_SECRET|whsec_SIGN/);
-    expect(screen.getByLabelText("OpenAI Dots monitor prompt")).toHaveTextContent("message.created");
-    expect(screen.getByLabelText("OpenAI Dots manual inbox prompt")).toHaveTextContent("read_inbox");
-    expect(screen.getByLabelText("OpenAI Dots stop monitoring")).toHaveTextContent("unsubscribe");
-    expect(screen.getByText(/has not been live-validated/)).toBeInTheDocument();
+    expect(screen.getByText(/there is no offline wake-up/)).toBeInTheDocument();
+    expect(screen.getByText(/has not been tried against a live Infinitary/)).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/pty_SECRET|whsec_SIGN/);
     expect(writes(calls)).toHaveLength(1);
   });
 
-  // Request: "the setup request must work before the address is known and for Another app".
-  it.each(PICKS)("gives %s a setup request before any address is entered", async (app) => {
+  // Request: every agent starts the same way, looking only when asked, until someone chooses otherwise.
+  it("starts a new agent at only when asked, with its request ready", async () => {
     mock({ "POST /api/ui/agents": created("purser") });
     const user = userEvent.setup();
     render(<Agents me={owner} />);
-    await add(user, "purser", app);
-    const request = screen.getByLabelText("setup request").textContent;
-    // Hermes's message sets it up; every other app is asked to help
-    if (app === "Hermes") expect(request).toContain(`python3 hermes-setup.py ${window.location.origin}\n`);
-    else expect(request).toBe(
+    await add(user, "purser");
+    await onMyNetwork(user);
+    expect(button(/^Only when you ask/)).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByRole("button", { name: "Send a test notice" })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("setup request").textContent).toBe(
       `Help me connect you to Parley at ${window.location.origin}/mcp. Tell me where to put the access key. Do not ask me to paste it into this chat.`);
   });
 
@@ -356,7 +335,7 @@ describe("Agents", () => {
     await user.click(button("Make new key"));
     expect(await screen.findByRole("heading", { name: "Copy the new key now" })).toBeInTheDocument();
     expect(screen.getByText("Waiting for new key")).toBeInTheDocument();
-    expect(picks()).not.toBeInTheDocument();
+    expect(steps()).not.toBeInTheDocument();
     await user.click(button("Show access key"));
     expect(box("New key").getByText("pty_NEW")).toBeInTheDocument();
   });
@@ -489,13 +468,13 @@ describe("Agents", () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     render(<Agents me={owner} />);
     await user.click(await screen.findByText("bosun"));
-    await user.click(button("Another app"));
+    await onMyNetwork(user);
     answers["GET /api/ui/agents"] = [connected];
     await act(() => vi.advanceTimersByTimeAsync(4000));
     expect(screen.getByRole("heading", { name: "bosun is connected" })).toBeInTheDocument();
     expect(screen.getByLabelText("setup request")).toBeInTheDocument();
     await user.click(button("Done"));
-    expect(picks()).not.toBeInTheDocument();
+    expect(steps()).not.toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Connection" })).toHaveAttribute("aria-selected", "true");
   });
 
@@ -529,14 +508,14 @@ describe("Agents", () => {
     answers["GET /api/ui/agents"] = [connected];
     await user.click(screen.getByText("bosun"));
     expect(await screen.findByRole("tab", { name: "Connection" })).toBeInTheDocument();
-    expect(picks()).not.toBeInTheDocument();
+    expect(steps()).not.toBeInTheDocument();
   });
 
   // Review finding: a rejected Parley address, which may hold a password, is never put in text to copy.
   it.each([["finishing setup", bosun], ["on Connection", connected]])("offers no address text to copy while the Parley address is invalid (%s)", async (_, agent) => {
     const user = userEvent.setup();
     await open(user, agent);
-    await user.click(agent.set_up ? button("Show technical details") : button("Another app"));
+    await user.click(agent.set_up ? button("Show technical details") : screen.getByText("Parley's address"));
     const field = screen.getByLabelText("Parley address, as bosun reaches it");
     await user.clear(field);
     await user.type(field, "https://me:secret@parley.example");
@@ -652,7 +631,7 @@ describe("Agents", () => {
     expect(screen.getByRole("tab", { name: "Finish setting up" })).toBeInTheDocument();
     await user.click(screen.getByRole("tab", { name: "Approvals" }));
     await user.click(screen.getByRole("tab", { name: "Connection" }));
-    expect(picks()).not.toBeInTheDocument();
+    expect(steps()).not.toBeInTheDocument();
   });
 
   // Accepted plan: a new key waits until the agent uses it; an answer asked for earlier says nothing about it.
@@ -716,7 +695,7 @@ describe("Agents", () => {
     answers["GET /api/ui/agents"] = [connected];
     await user.click(screen.getByRole("tab", { name: "Finish setting up" }));
     expect(await screen.findByRole("tab", { name: "Connection" })).toBeInTheDocument();
-    expect(picks()).not.toBeInTheDocument();
+    expect(steps()).not.toBeInTheDocument();
   });
 
   // Accepted plan: a new key waits until the agent uses it, whichever reading arrives late.

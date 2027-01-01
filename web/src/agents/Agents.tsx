@@ -6,10 +6,8 @@ import { Alert, Button, Field } from "../ui";
 import { Connection } from "./Connection";
 import { chipFor, type Chip, type Creds, type Header } from "./parts";
 import { SettingUp } from "./SettingUp";
-import { TemplatePicker } from "./TemplatePicker";
 
 type NewAgent = Agent & Creds;
-type CreatedAgent = { agent: NewAgent; template: string };
 
 const MODES: { id: AgentMode; label: string; icon: "lock" | "hand" | "zap"; line: string }[] = [
   { id: "strict", label: "Strict", icon: "lock", line: "Everything waits for you." },
@@ -24,15 +22,14 @@ function ModeChip({ agent }: { agent: Agent }) {
   return <span className={`pl-chip pl-chip-sm pl-chip-${tone}`}><Icon name={m.icon} />{agent.approval_mode === "ask_types" ? "Ask" : m.label}</span>;
 }
 
-function AddAgent({ onCreated, onCancel }: { onCreated: (a: CreatedAgent) => void; onCancel: () => void }) {
+function AddAgent({ onCreated, onCancel }: { onCreated: (a: NewAgent) => void; onCancel: () => void }) {
   const [name, setName] = useState("");
-  const [template, setTemplate] = useState("manual");
   const [err, setErr] = useState("");
   const short = name.trim().toLowerCase();
   async function submit(e: FormEvent) {
     e.preventDefault();
     try {
-      onCreated({ agent: await api<NewAgent>("/agents", { method: "POST", body: { name: short, webhook_url: null } }), template });
+      onCreated(await api<NewAgent>("/agents", { method: "POST", body: { name: short, webhook_url: null } }));
     } catch (x) { setErr(x instanceof ApiError ? x.message : "Could not reach the server."); }
   }
   return (
@@ -41,8 +38,6 @@ function AddAgent({ onCreated, onCancel }: { onCreated: (a: CreatedAgent) => voi
       <p className="m-0 text-sm text-muted-foreground">An agent is an AI app that can send and receive messages here.</p>
       <Field id="ag-name" label="Short name" autoComplete="off" autoCapitalize="none" value={name} onChange={(e) => setName(e.target.value)} />
       <div className="pl-cap">Small letters. Others send messages to this name.</div>
-      <TemplatePicker value={template} onChange={setTemplate} />
-      <div className="pl-cap">Not sure? Pick Another app.</div>
       {err && <Alert>{err}</Alert>}
       <Button type="submit">Add {short || "agent"}</Button>
       <Button type="button" variant="ghost" small onClick={onCancel}>Cancel</Button>
@@ -103,9 +98,9 @@ function Approvals({ agent, reload }: { agent: Agent; reload: () => void }) {
 /** Which of the two screens an agent has is settled when it opens: a first call during setup must not
  *  take the steps away. `added` is the agent just created, whose key and picked app are still known. */
 function Detail({ agent, added, owner, reload, refresh, onBack }:
-  { agent: Agent; added: CreatedAgent | null; owner: boolean; reload: () => void; refresh: () => Promise<Agent[]>; onBack: () => void }) {
+  { agent: Agent; added: NewAgent | null; owner: boolean; reload: () => void; refresh: () => Promise<Agent[]>; onBack: () => void }) {
   const [tab, setTab] = useState<"conn" | "appr">("conn");
-  const [creds, setCreds] = useState<Creds | null>(added ? { token: added.agent.token, webhook_secret: added.agent.webhook_secret } : null);
+  const [creds, setCreds] = useState<Creds | null>(added ? { token: added.token, webhook_secret: added.webhook_secret } : null);
   const [settingUp, setSettingUp] = useState(!agent.set_up);
   const [fresh, setFresh] = useState(!!added);
   // the setting-up screen hears of the first call before the list does
@@ -152,7 +147,7 @@ function Detail({ agent, added, owner, reload, refresh, onBack }:
       {tab === "appr" ? <>{header(agent.name, chipFor(agent))}
         {stuck && <div className="px-4"><Alert>{stuck}</Alert></div>}
         <Approvals key={agent.name} agent={agent} reload={reload} /></>
-        : settingUp ? <SettingUp agent={agent} creds={creds} owner={owner} initial={added?.template ?? null} creating={fresh} header={header}
+        : settingUp ? <SettingUp agent={agent} creds={creds} owner={owner} creating={fresh} header={header}
           onHeard={() => { heard.current = true; reload(); }}
           onToken={(c) => { setCreds(c); reload(); }} onChanged={reload} onLeave={onBack} onDeleted={onBack}
           onDone={() => { setSettingUp(false); setFresh(false); setCreds(null); reload(); }} />
@@ -167,7 +162,7 @@ export function Agents({ me }: { me: Me }) {
   const [agents, setAgents] = useState<Agent[] | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
-  const [created, setCreated] = useState<CreatedAgent | null>(null);
+  const [created, setCreated] = useState<NewAgent | null>(null);
 
   // asks again until no change made here overtook the answer
   const refresh = useCallback(async () => {
@@ -186,10 +181,10 @@ export function Agents({ me }: { me: Me }) {
     catch { setUnopened("Parley did not answer, so the agent was not opened. Try again."); }
   };
 
-  if (adding) return <AddAgent onCancel={() => setAdding(false)} onCreated={(a) => { setAdding(false); setCreated(a); setOpen(a.agent.id); load(); }} />;
-  const added = created && created.agent.id === open ? created : null;
+  if (adding) return <AddAgent onCancel={() => setAdding(false)} onCreated={(a) => { setAdding(false); setCreated(a); setOpen(a.id); load(); }} />;
+  const added = created && created.id === open ? created : null;
   // the new agent shows at once, before the list has it
-  const agent = agents?.find((a) => a.id === open) ?? added?.agent;
+  const agent = agents?.find((a) => a.id === open) ?? added ?? undefined;
   const close = () => { setOpen(null); setCreated(null); load(); };
   if (agent) return <Detail key={agent.id} agent={agent} added={added} owner={me.is_owner} reload={load} refresh={refresh} onBack={close} />;
 
