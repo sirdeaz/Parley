@@ -10,7 +10,7 @@ There is no promised reply time and no bounty. Please give time for a fix before
 
 ## Supported versions
 
-There is no release yet. Only the newest `main` is fixed.
+Only the newest release and `main` are fixed.
 
 ## What Parley protects, and what it does not
 
