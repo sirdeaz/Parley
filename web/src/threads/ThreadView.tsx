@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, type ThreadDetail, type ThreadMsg } from "../api";
 import { Icon } from "../icons";
-import { Avatar, StatusChip, bytes, hhmm, hueFor } from "../parts";
+import { Avatar, StatusChip, bytes, formatTimestamp, hueFor } from "../parts";
 import { Alert, Button } from "../ui";
 
 const SYSTEM = "parley";
@@ -57,12 +57,12 @@ function SystemNote({ m, onRetry, onOpenApprovals }: { m: ThreadMsg; onRetry: (i
     return (
       <div className="pl-sys pl-sys-approval">
         <Icon name="hand" />
-        <div><b>Rejected by {String(p.rejected_by)} · {hhmm(m.created_at)}</b>
+        <div><b>Rejected by {String(p.rejected_by)} · <span className="inline-block max-w-full">{formatTimestamp(m.created_at)}</span></b>
           <span className="why">{String(p.intent)} to {String(p.to)}{p.reason ? ` · ${p.reason}` : ""}</span></div>
       </div>
     );
   }
-  return <div className="pl-sys pl-sys-info pl-cap">{m.intent} · {hhmm(m.created_at)}</div>;
+  return <div className="pl-sys pl-sys-info pl-cap text-center"><span>{m.intent} · <span className="inline-block max-w-full">{formatTimestamp(m.created_at)}</span></span></div>;
 }
 
 function Message({ m, onRetry, onOpenApprovals }: { m: ThreadMsg; onRetry: (id: string) => void; onOpenApprovals: () => void }) {
@@ -74,7 +74,7 @@ function Message({ m, onRetry, onOpenApprovals }: { m: ThreadMsg; onRetry: (id: 
       <div className="pl-msg">
         <Avatar name={m.from} />
         <div>
-          <div className="pl-msg-head"><b>{m.from}</b><span className="to">→ {m.to}</span><span className="pl-cap">{hhmm(m.created_at)}</span></div>
+          <div className="pl-msg-head"><b>{m.from}</b><span className="to">→ {m.to}</span><span className="pl-cap">{formatTimestamp(m.created_at)}</span></div>
           <div className={full ? "pl-msg-body font-semibold" : "pl-msg-body"}>{text(m)}</div>
           {full && <div className="pl-msg-body" style={{ whiteSpace: "pre-wrap" }}>{full}</div>}
           {lines.length > 0 && <div className="pl-payload mt-2">{lines.map(([k, v]) => <div key={k}><span className="k">{k}: </span>{v}</div>)}</div>}
