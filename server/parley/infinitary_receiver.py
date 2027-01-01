@@ -8,7 +8,7 @@ talks to a local door). It runs one command per message:
 The request id is Parley's message id, so a retried delivery records once. The note carries only
 the message id, thread id, sender and intent, never the message body: the first mate reads the
 thread through Parley's own tools. It arrives in Infinitary as data from outside, so the Inbox rule
-prompt (docs/infinitary.md) must say what to do with it. This receiver never uses `say`.
+prompt (the dashboard's Infinitary setup gives it) must say what to do with it. This receiver never uses `say`.
 
   PARLEY_WEBHOOK_SECRET  the agent's whsec_... secret (required)
   PARLEY_INFINITARY_AXI  the infinitary-axi command, default "infinitary-axi"

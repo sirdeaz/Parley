@@ -1,13 +1,10 @@
 # Parley: Spec (v0.2)
 
+How Parley behaves. For installing and connecting agents, start at the [README](README.md).
+
 ## 1. Goal
 
-A portable broker that connects independent agent setups. Start with two, stay easy to extend:
-
-1. **Infinitary** (coding harness; replaces First Mate + Herdr)
-2. **Hermes** (sysadmin agent: deploys, playtests)
-
-Frederik is the first user. Others (for example setups built on Grok or Dots) should be able to connect later through small adapters.
+A portable broker that connects independent agent setups and stays easy to extend: a coding agent and a server-administration agent, for example. A new kind of agent connects through the same interface or a small adapter.
 
 Non-goals for v1: running agents itself, role-based routing, heavy auth (OAuth, mTLS, external identity providers), chat-app approvals, native mobile app.
 
@@ -68,12 +65,7 @@ Self-contained: no external identity provider. Agents and humans use separate pa
 - Approvals record which user approved or rejected.
 - All signed-in users are equal in v1 (any user can approve), except that only the owner manages users.
 
-**Later (hardening, no model change)**
-- Deployer-configured SMTP (`PARLEY_SMTP_*` environment variables): email verification, forgot-password by email, invite by email, "password changed" notices.
-- Sign-up policy setting (`invite`, `closed`, `open`).
-- Second factor (TOTP or passkeys), roles (for example approver vs viewer), a session list with per-device revoke, change email.
-
-Data: `user`, `session`, and later `email_token`; short-lived `auth_event` rows follow the one retention policy (3.4). Design detail: [Parley dashboard login design](https://claude.ai/artifact/1hVr7Jtk75w4iYkk7tYPHr).
+Data: `user`, `session` and one-time tokens; short-lived `auth_event` rows follow the one retention policy (3.4).
 
 ### 3.7 What an agent sees
 - The names of the other agents, never their tokens, webhook addresses or approval rules.
@@ -93,7 +85,7 @@ Data: `user`, `session`, and later `email_token`; short-lived `auth_event` rows 
 
 HTMX was rejected for the dashboard: earlier responsiveness and full-page-reload problems.
 
-## 5. Dashboard (v1 scope)
+## 5. Dashboard
 
 Parley is for people with and without a technical background. Every screen says in everyday words what is happening and what you do next. Settings, commands and technical words stay behind a labelled fold. When you have to do something, the screen gives you the button or the exact words.
 
@@ -107,28 +99,3 @@ Responsive on desktop and phone (phone layout is the harder one, design it first
   - Deleting an agent (owner only) removes it, its key and its approval rules, keeps its messages and frees its name.
 - Delivery status and failures
 - Settings (retention, retry count)
-
-See [DESIGN_BRIEF.md](DESIGN_BRIEF.md).
-
-## 6. Build plan
-
-1. Design the dashboard in Claude Design (before any development).
-2. Core: event log, agents, agent auth, send, ack, threads (HTTP API).
-   2b. Dashboard login (3.6, v1 part): users, sessions, setup code, CLI reset.
-3. Webhook delivery with signing, retries, failure messages.
-4. Approval mode and queue.
-5. Attachments and retention job.
-6. MCP wrapper.
-7. Dashboard implementation from the approved design.
-8. Adapters/receivers for Infinitary and Hermes.
-
-Start with just two message kinds in practice: *task requested* and *result posted*; everything else layers on as intent.
-
-## 7. Open questions
-
-- Exact adapter shape for Infinitary and Hermes (how a wake-up starts a run).
-- Per-type override vocabulary for approval rules.
-- Whether to add role-based addressing after v1.
-- Reachability for a laptop-hosted receiver (Tailscale assumed).
-- Login hardening order: email flows first, or a second factor first?
-- Should approving be restricted to some users once roles exist?
