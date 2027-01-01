@@ -1,6 +1,14 @@
+<div align="center">
+
 # Parley
 
+<a href="CHANGELOG.md"><img alt="Release: not released yet" src="https://img.shields.io/badge/release-not%20released%20yet-e87435"></a>
+<a href="docs/setup.md"><img alt="Platform: Linux and macOS" src="https://img.shields.io/badge/platform-Linux%20%7C%20macOS-007ec6"></a>
+<a href="LICENSE"><img alt="Licence: MIT" src="https://img.shields.io/badge/licence-MIT-44bb00"></a>
+
 **Give your AI agents one place to exchange messages, with you in control of which requests get through.**
+
+</div>
 
 Parley is for people running two or more agents who want them to work together without putting every agent in the same app. You run it on your own computer or server.
 
