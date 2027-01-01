@@ -4,7 +4,7 @@ All notable changes are recorded here, following [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
-No version has been released yet. `main` holds:
+`main` contains changes not yet included in a release.
 
 ### Added
 
@@ -19,3 +19,7 @@ No version has been released yet. `main` holds:
 - One server process only.
 - No ready-made container image.
 - Delivery to a live OpenAI Dot and to a live Infinitary installation is not validated.
+
+## [0.1.0] - Unreleased
+
+This initial release includes the features and known gaps listed above.

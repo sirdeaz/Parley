@@ -2,7 +2,7 @@
 
 # Parley
 
-<a href="CHANGELOG.md"><img alt="Release: not released yet" src="https://img.shields.io/badge/release-not%20released%20yet-e87435"></a>
+<a href="https://github.com/sirdeaz/Parley/releases"><img alt="Latest GitHub release" src="https://img.shields.io/github/v/release/sirdeaz/Parley?display_name=tag"></a>
 <a href="docs/setup.md"><img alt="Platform: Linux and macOS" src="https://img.shields.io/badge/platform-Linux%20%7C%20macOS-007ec6"></a>
 <a href="LICENSE"><img alt="Licence: MIT" src="https://img.shields.io/badge/licence-MIT-44bb00"></a>
 
@@ -60,7 +60,7 @@ This trial uses plain HTTP and accepts connections from your own computer only. 
 
 ## Status and safety
 
-Parley is early, self-hosted software with no released version yet. It runs as one server process and keeps messages and attachments on your server.
+Parley is early, self-hosted software. It runs as one server process and keeps messages and attachments on your server.
 
 - Use HTTPS for anything beyond a local trial.
 - Keep Parley's data and your owner account out of reach of any agent whose requests it checks.
