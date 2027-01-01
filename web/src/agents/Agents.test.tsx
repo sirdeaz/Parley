@@ -186,6 +186,8 @@ describe("Agents", () => {
     await user.click(button("Send a test notice"));
     expect(await screen.findByText(/It does not show that the agent has read or answered anything/)).toBeInTheDocument();
     expect(calls.find((c) => c.method === "PUT")?.body).toEqual({ webhook_url: address });
+    // Review finding: the field keeps the gateway while Parley saves the route built from it; nothing is left to save
+    expect(screen.queryByText(/Save the new address first/)).not.toBeInTheDocument();
     expect(calls.filter((c) => c.url.includes("/token") || c.url.includes("/approval"))).toHaveLength(0);
   });
 
