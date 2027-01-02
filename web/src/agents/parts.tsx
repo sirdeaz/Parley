@@ -127,7 +127,7 @@ export function SecretRow({ label, kind, copy, secrets, run, name }:
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="pl-cap min-w-0 flex-1 wrap-anywhere">{label}: <span className="font-mono" aria-label={label}>{secrets.shown[kind] && can ? secrets.text(kind) : "••••••••"}</span></span>
+        <span className="pl-cap min-w-0 flex-1 wrap-anywhere">{label}: <span className="font-mono" aria-label={label}>{secrets.shown[kind] && can ? secrets.text(kind) : kind === "key" && !can ? "use the one you saved" : "••••••••"}</span></span>
         {can && <>
           <Button variant="outline" small aria-label={`${secrets.shown[kind] ? "Hide" : "Show"} ${label.toLowerCase()}`} onClick={() => secrets.toggle(kind)}>{secrets.shown[kind] ? "Hide" : "Show"}</Button>
           <Button variant="outline" small onClick={async () => { const s = await secrets.get(kind, `show-${kind}`); if (s) await doCopy(s); }}>
@@ -155,12 +155,14 @@ function KeyName({ name }: { name: string }) {
 }
 
 /** What a message can make the agent do, and whether a person still sees each one first. */
-export function Caution({ name, agent, title, text }: { name: string; agent: Agent; title: string; text: string }) {
+export function Caution({ agent }: { agent: Agent }) {
+  const { name } = agent;
+  const title = "What an approved message can do";
   const held = agent.approval_mode === "strict" && !Object.values(agent.approval_rules).includes("auto");
   return (
     <div className="pl-secret flex flex-col gap-1.5" role="note" aria-label={title}>
       <div className="text-label font-semibold">{title}</div>
-      <div className="text-body-sm">{text}</div>
+      <div className="text-body-sm">{name} may act on it with its own tools, which can include running commands and changing files.</div>
       <div className={`text-body-sm font-semibold ${held ? "" : "text-status-waiting"}`}>
         {held ? `Parley holds every message to ${name} until you approve it. Keep it that way.`
           : `Some messages now reach ${name} without your approval. Under Approvals, choose Strict and remove Auto overrides.`}
@@ -173,10 +175,11 @@ export function Blocks({ items, secrets, run }: { items: Block[]; secrets: Secre
   return (
     <>
       {items.map((b, i) => (
-        <div key={b.label ?? i} className="flex flex-col gap-1.5">
+        <div key={b.label ?? b.value?.name ?? i} className="flex flex-col gap-1.5">
           {b.note && <div className="pl-cap">{b.note}</div>}
+          {b.value && <SecretRow {...b.value} secrets={secrets} run={run} />}
           {typeof b.text === "function" ? <SecretSnippet label={b.label!} kind={b.secret!} make={b.text} secrets={secrets} run={run} />
-            : b.text !== undefined && <Snippet label={b.label!} text={b.text} />}
+            : b.text !== undefined && <Snippet label={b.label!} text={b.text} button={b.button} primary={!!b.button} />}
           {b.more && <Fold title={b.more.title}><Blocks items={b.more.blocks} secrets={secrets} run={run} /></Fold>}
           {b.link && <a className="text-sm text-primary underline" href={b.link.href} target="_blank" rel="noreferrer">{b.link.text}</a>}
         </div>

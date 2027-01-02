@@ -13,6 +13,9 @@ All notable changes are recorded here, following [Keep a Changelog](https://keep
 ### Changed
 
 - `parley-receiver` cuts `PARLEY_MESSAGE_ID`, `PARLEY_THREAD_ID`, `PARLEY_FROM` and `PARLEY_INTENT` down to short plain text.
+- In the dashboard you pick the app and get one thing to copy into it and the keys it needs, in the same three steps for every app.
+- Setup no longer asks you to give ChatGPT a Dot's access key, which ChatGPT cannot take.
+- When the Parley address is plain HTTP or private, setup asks where the agent runs and offers an online agent no request with that address.
 
 ### Removed
 

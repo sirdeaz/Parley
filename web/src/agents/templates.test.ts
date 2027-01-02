@@ -1,27 +1,36 @@
 import { describe, expect, it } from "vitest";
-import { initialHermes, hermesEndpoint, hermesSetupMessage, httpBase, infinitarySetupPrompt, infinitaryReceiverCommand, infinitaryInboxPrompt, claudeMcpCommand, claudeSetupPrompt, claudeLoopPrompt, dotsMcpUrl, dotsSetupPrompt, dotsMonitorPrompt, dotsManualPrompt, claudeInboxPrompt, templates } from "./templates";
+import { examples, publicHttps, hermesSetupMessage, httpBase, infinitarySetupPrompt, infinitaryReceiverCommand, infinitaryInboxPrompt, claudeMcpCommand, claudeSetupPrompt, claudeLoopPrompt, dotsMonitorPrompt, dotsManualPrompt, claudeInboxPrompt } from "./templates";
 import jobScript from "../../public/setup/hermes-parley-inbox.py?raw";
 import setupScript from "../../public/setup/hermes-setup.py?raw";
 import infinitaryDocs from "../../../docs/connect-agents.md?raw";
 
-const gateway = { ...initialHermes, gateway: "https://hermes.example/gateway/" };
-describe("Hermes guide", () => {
-  it("uses the gateway's own path, and the profile's path on a shared gateway", () => {
-    expect(hermesEndpoint(gateway).url).toBe("https://hermes.example/gateway/webhooks/parley");
-    const multiplex = { ...gateway, topology: "multiplex" as const, profile: "luke", route: "broker" };
-    expect(hermesEndpoint(multiplex).url).toBe("https://hermes.example/gateway/p/luke/webhooks/broker");
-    expect(hermesSetupMessage(multiplex, "https://parley.example")).toContain(
-      "python3 hermes-setup.py https://parley.example --route broker --shared-gateway luke\n");
-  });
-  it("rejects malformed or credential-bearing addresses, missing profiles and unsafe route names", () => {
+const hermes = (address = "") => {
+  const app = examples.find((x) => x.name === "Hermes")!;
+  const c = { name: "luke", parley: "https://parley.example", address };
+  return [...app.start(c), ...app.blocks(c)];
+};
+const labelled = (blocks: ReturnType<typeof hermes>, label: string): string =>
+  blocks.flatMap((b) => [b, ...(b.more?.blocks ?? [])]).find((b) => b.label === label)!.text as string;
+
+describe("addresses put into instructions", () => {
+  it("rejects malformed or credential-bearing Parley addresses, and unsafe route or profile names", () => {
     for (const address of ["", "ftp://h", "https://user:pass@h", "https://h?token=x", "https://h#x"]) {
       expect(httpBase(address)).toBeNull();
-      expect(hermesEndpoint({ ...gateway, gateway: address }).url).toBeNull();
+      expect(hermesSetupMessage(address)).toBeNull();
     }
-    expect(hermesEndpoint({ ...gateway, topology: "multiplex", profile: "" }).url).toBeNull();
-    expect(hermesEndpoint({ ...gateway, route: "x/../y" }).url).toBeNull();
-    expect(hermesSetupMessage({ ...gateway, profile: "bad';", topology: "multiplex" }, "https://parley.example")).toBeNull();
+    expect(hermesSetupMessage("https://parley.example", { route: "x/../y", profile: "" })).toBeNull();
+    expect(hermesSetupMessage("https://parley.example", { route: "parley", profile: "bad';" })).toBeNull();
   });
+});
+
+// Request (PARL-57, taken over): a private or plain-HTTP Parley address must not reach an agent in a cloud.
+describe("whether an online service can reach an address", () => {
+  it.each(["https://parley.example", "https://93.184.216.34", "https://172.32.0.1", "https://100.128.0.1", "https://[2606:4700::1]"])(
+    "takes %s", (address) => expect(publicHttps(address)).toBe(true));
+  it.each(["http://parley.example", "https://localhost:8000", "https://parley", "https://nas.local", "https://box.home.arpa",
+    "https://127.0.0.1", "https://10.1.2.3", "https://172.16.0.1", "https://192.168.1.4", "https://100.95.90.56", "https://169.254.1.1",
+    "https://[::1]", "https://[fd00::1]", "https://[fe80::1]", "https://[::ffff:192.168.1.4]"])(
+    "refuses %s", (address) => expect(publicHttps(address)).toBe(false));
 });
 
 // Request: the person gets one short message for Hermes; the agent can check it got the right file; served files
@@ -30,29 +39,29 @@ describe("Hermes setup message", () => {
   const sha256 = async (text: string) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))),
     (byte) => byte.toString(16).padStart(2, "0")).join("");
   it("names the setup file Parley serves, its hash, and the command to run it", async () => {
-    const message = hermesSetupMessage(gateway, "https://parley.example/")!;
+    const message = hermesSetupMessage("https://parley.example/")!;
     expect(message).toContain("Download https://parley.example/setup/hermes-setup.py\n");
     expect(message).toContain(`SHA-256 is ${await sha256(setupScript)}\n`);
     expect(message).toContain("python3 hermes-setup.py https://parley.example\n");
     expect(message.length).toBeLessThan(500);
-    expect(hermesSetupMessage(gateway, "https://user:secret@parley.example")).toBeNull();
+    expect(hermesSetupMessage("https://user:secret@parley.example")).toBeNull();
   });
   it("serves files that hold no access key or security code", () => {
     for (const file of [setupScript, jobScript]) expect(file).not.toMatch(/(pty_|whsec_)[A-Za-z0-9_-]{8}/);
   });
 });
 
-// Request: the Hermes guide ends by checking that a reply lands in the asking chat, and says what an older
-// connection needs.
+// Request: the Hermes example checks that a reply lands in the asking chat, and says what an older connection needs.
 describe("Hermes reply check", () => {
-  it("is the last thing the guide asks for", () => {
-    const last = templates.find((t) => t.id === "hermes")!.last!;
-    expect(last.note).toContain("The answer must appear in that chat, and no new chat may open.");
-    expect(last.note).toContain("restarted");
+  it("is given with what should happen", () => {
+    expect(labelled(hermes(), "Hermes reply check")).toContain("wait for its answer here");
+    const notes = hermes().map((b) => b.note).join(" ");
+    expect(notes).toContain("The answer must appear in that chat, and no new chat may open.");
+    expect(notes).toContain("restarted");
   });
 });
 
-describe("Infinitary guide", () => {
+describe("Infinitary example", () => {
   it("keeps the setup prompt separate from credentials and uses notes rather than captain commands", () => {
     expect(infinitarySetupPrompt("https://parley.example")).not.toContain("whsec_SECRET");
     expect(infinitarySetupPrompt("https://user:pass@parley.example")).toBeNull();
@@ -63,7 +72,7 @@ describe("Infinitary guide", () => {
   });
 });
 
-describe("Claude Code guide", () => {
+describe("Claude Code example", () => {
   it("creates a local-scope command with an environment reference and no token", () => {
     const command = claudeMcpCommand("https://parley.example/");
     expect(command).toContain("claude mcp add-json --scope local parley");
@@ -75,12 +84,8 @@ describe("Claude Code guide", () => {
   });
 });
 
-describe("OpenAI Dots guide", () => {
-  it("requires HTTPS, separates credentials, and distinguishes manual reading from events", () => {
-    expect(dotsMcpUrl("https://parley.example/")).toBe("https://parley.example/mcp");
-    expect(dotsMcpUrl("http://parley.example")).toBeNull();
-    expect(dotsMcpUrl("https://user:pass@parley.example")).toBeNull();
-    expect(dotsSetupPrompt("https://parley.example")).toContain("ChatGPT manages the signed callback");
+describe("OpenAI Dots example", () => {
+  it("distinguishes manual reading from events", () => {
     expect(dotsMonitorPrompt).toContain("message.created");
     expect(dotsManualPrompt).toContain("Do not start a subscription");
   });
@@ -105,13 +110,12 @@ describe("closing and waiting rules in prompts", () => {
   });
 });
 
-// Review finding: one route for the saved address, the setup prompt and the route command.
+// Review finding: one route for the saved address, the setup message and the command run by hand.
 describe("Hermes address that already names a route", () => {
-  const address = "https://hermes.example/p/ops/webhooks/inbox";
-  const c = { name: "hermes", parley: "https://parley.example", address, fields: { topology: "default", profile: "", route: "parley" } };
-  const hermes = templates.find((t) => t.id === "hermes")!;
-  it("keeps it as the address Parley calls and names its route and profile in the message", () => {
-    expect(hermes.endpoint!(address + "/", c.fields)).toEqual({ url: address, error: null });
-    expect(hermes.request!(c).text).toContain("python3 hermes-setup.py https://parley.example --route inbox --shared-gateway ops\n");
+  it("names its route and profile in the message and the command", () => {
+    const blocks = hermes("https://hermes.example/p/ops/webhooks/inbox");
+    const run = "python3 hermes-setup.py https://parley.example --route inbox --shared-gateway ops";
+    expect(labelled(blocks, "Hermes setup message")).toContain(run + "\n");
+    expect(labelled(blocks, "Hermes setup commands")).toContain(run);
   });
 });

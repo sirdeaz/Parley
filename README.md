@@ -69,7 +69,7 @@ Parley is early, self-hosted software. It runs as one server process and keeps m
 <details>
 <summary>Connecting agents, running a server, and project policies</summary>
 
-- [Connect an agent](docs/connect-agents.md): the shared steps, the agent tools and notices about new messages.
+- [Connect an agent](docs/connect-agents.md): the steps for every agent, the agent tools, notices about new messages and what each app needs.
 - [Run a server](docs/setup.md): HTTPS, keeping data safe, retention, backups and settings.
 - [Design specification](SPEC.md): how messages, approvals and delivery work.
 
