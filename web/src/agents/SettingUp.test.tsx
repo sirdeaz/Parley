@@ -51,7 +51,8 @@ describe("an app's template", () => {
     expect(screen.getByLabelText("Hermes setup message")).toHaveTextContent(`python3 hermes-setup.py ${window.location.origin}`);
     expect(screen.queryByLabelText("setup request")).not.toBeInTheDocument();
     await pick("Infinitary");
-    expect(screen.getByLabelText("Infinitary setup message")).toBeVisible();
+    expect(screen.getByLabelText("setup request")).toBeVisible();
+    expect(screen.getByLabelText("Infinitary setup prompt")).not.toBeVisible();
     expect(screen.queryByLabelText("Hermes setup message")).not.toBeInTheDocument();
     expect(document.body).not.toHaveTextContent(/pty_SECRET|whsec_SIGN/);
   });

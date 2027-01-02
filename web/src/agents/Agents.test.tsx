@@ -232,7 +232,7 @@ describe("Agents", () => {
     await user.type(address, "https://parley.example");
     const holds: Record<string, Record<string, string>> = {
       Infinitary: {
-        "Infinitary setup message": "https://parley.example/setup/infinitary.md",
+        "Infinitary setup prompt": "https://parley.example",
         "Infinitary local command config": "parley-mcp",
         "Infinitary receiver command": "infinitary-axi note",
         "Infinitary inbox rule prompt": "not the captain's instruction",

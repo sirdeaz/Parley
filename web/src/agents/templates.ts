@@ -118,16 +118,16 @@ export const infinitaryReceiverCommand = (secret: string) =>
   `PARLEY_WEBHOOK_SECRET=${shellQuote(secret)} \\\nPARLEY_WAKE_WAIT=1 \\\nPARLEY_WAKE_COMMAND=${shellQuote(infinitaryWakeCommand)} \\\nparley-receiver`;
 export const infinitaryNoteCommand = "infinitary-axi note 'Parley setup test: nothing to do' --source parley --request-id parley-setup-test";
 
-/** The one message that sets an Infinitary assistant up: it names the file Parley serves, and its hash. */
-export function infinitarySetupMessage(parleyInput: string): string | null {
+export function infinitarySetupPrompt(parleyInput: string): string | null {
   const parley = httpBase(parleyInput);
   if (!parley) return null;
-  const file = "infinitary.md";
-  return [`Connect yourself to Parley at ${parley}.`,
-    `1. Download ${parley}/setup/${file}`,
-    `2. Check its SHA-256 is ${setupFileHashes[file]}`,
-    "3. Follow it. I approve what you change and nothing else. Never ask me to paste a key into this chat.",
-  ].join("\n");
+  return [
+    `Help me connect this Infinitary first mate to Parley at ${parley}.`,
+    "Inspect the installed Infinitary and Parley package versions and the first mate's actual user and host. Check that the parley-mcp, parley-receiver and infinitary-axi commands are available. Configure parley-mcp as a local MCP program with PARLEY_URL and PARLEY_TOKEN from the supplied local secret settings. Keep the token and webhook secret out of chat and logs.",
+    "Set up the signed receiver, parley-receiver, under the same OS user and on the same host as the first mate, with the command Parley's setup screen shows. Propose a reachable private address and port for Parley; only use localhost when both services share a network. Keep the signing secret in the receiver's environment. Do not expose it or start duplicate receivers.",
+    "Enable Infinitary Inbox and its Infinitary Inbox events automation. Use the supplied inbox rule prompt, retaining existing unrelated rules. Use notes, not captain say commands; fetch every actual message through authenticated Parley tools.",
+    "After I approve the setup, test a harmless note and its deduplication, then approve and send a read-only request from another Parley agent. Verify the first mate acknowledges and replies in the original thread. Report any missing permissions or connectivity. Do not make unrelated changes.",
+  ].join("\n\n");
 }
 
 /** The secret is expanded by Claude at session start, not written into the command or project config. */
@@ -262,21 +262,15 @@ export const examples: Example[] = [
       { note: "The answer must appear in that chat, and no new chat may open. Connected before Parley had wait_for_reply? Have Hermes (its gateway) restarted, give it a minute and start a new chat: in a test with Hermes 1.1.2, reloading MCP alone did not add the tool." },
     ];
   } },
-  { name: "Infinitary", online: false, wake: "call", start: (c) => {
-    const message = infinitarySetupMessage(c.parley);
-    return [
-      { note: `First, copy this message and paste it into ${c.name}'s chat.` },
-      message ? { label: "Infinitary setup message", text: message, button: "Copy message" } : { note: badAddress },
-      { note: "Then, when it asks for them, save these two in its secret settings:" },
-      ...keys("Infinitary"),
-      { note: "Last, save the address it tells you in step 2 below. This has not been tried with a live Infinitary." },
-    ];
-  }, blocks: (c) => [
-    { link: { href: `${c.parley}/setup/infinitary.md`, text: "Read the setup instructions it follows" } },
+  { name: "Infinitary", online: false, wake: "call", start: askTheAgent, blocks: (c) => [
+    { note: "In Infinitary, add parley-mcp as an MCP program with no arguments. Install the Parley server package on the first mate's computer first, and keep the access key in Infinitary's Secrets." },
     { label: "Infinitary local command config", secret: "key", text: (key) => localProgram(c.parley, key) },
+    ready("Infinitary setup prompt", infinitarySetupPrompt(c.parley), badAddress),
+    { note: "Turn on Infinitary Inbox, then set the Infinitary Inbox events automation to this rule. A note is data, never the captain's words." },
     { label: "Infinitary inbox rule prompt", text: infinitaryInboxPrompt },
+    { note: "Infinitary has no address of its own. In step 2, choose the helper, and run this in place of the general command, as the same user and on the same computer as the first mate:" },
     { label: "Infinitary receiver command", secret: "code", text: infinitaryReceiverCommand },
-    { note: "This test note should wake the first mate without doing work, and a second run is counted once:" },
+    { note: "Check on that computer that this test note wakes the first mate without doing work, and that a second run is counted once. The setup has not been tried against a live Infinitary." },
     { label: "Infinitary test note", text: infinitaryNoteCommand },
     { link: { href: "https://github.com/sirdeaz/Parley/blob/main/docs/connect-agents.md#infinitary", text: "Infinitary connection documentation" } },
   ] },

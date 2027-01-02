@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { examples, publicHttps, hermesSetupMessage, httpBase, infinitarySetupMessage, infinitaryReceiverCommand, infinitaryWakeCommand, infinitaryInboxPrompt, claudeMcpCommand, claudeSetupPrompt, claudeLoopPrompt, dotsMonitorPrompt, dotsManualPrompt, claudeInboxPrompt } from "./templates";
+import { examples, publicHttps, hermesSetupMessage, httpBase, infinitarySetupPrompt, infinitaryReceiverCommand, infinitaryInboxPrompt, claudeMcpCommand, claudeSetupPrompt, claudeLoopPrompt, dotsMonitorPrompt, dotsManualPrompt, claudeInboxPrompt } from "./templates";
 import jobScript from "../../public/setup/hermes-parley-inbox.py?raw";
 import setupScript from "../../public/setup/hermes-setup.py?raw";
-import infinitaryFile from "../../public/setup/infinitary.md?raw";
 import infinitaryDocs from "../../../docs/connect-agents.md?raw";
 
 const hermes = (address = "") => {
@@ -63,15 +62,9 @@ describe("Hermes reply check", () => {
 });
 
 describe("Infinitary example", () => {
-  it("names the file Parley serves, which holds the screen's command and rule and no secret", () => {
-    const message = infinitarySetupMessage("https://parley.example/")!;
-    expect(message).toContain("Download https://parley.example/setup/infinitary.md\n");
-    expect(message).toMatch(/SHA-256 is [0-9a-f]{64}\n/);
-    expect(message.length).toBeLessThan(400);
-    expect(infinitarySetupMessage("https://user:pass@parley.example")).toBeNull();
-    expect(infinitaryFile).toContain(infinitaryWakeCommand);
-    expect(infinitaryFile).toContain(infinitaryInboxPrompt);
-    expect(infinitaryFile).not.toMatch(/(pty_|whsec_)[A-Za-z0-9_-]{8}/);
+  it("keeps the setup prompt separate from credentials and uses notes rather than captain commands", () => {
+    expect(infinitarySetupPrompt("https://parley.example")).not.toContain("whsec_SECRET");
+    expect(infinitarySetupPrompt("https://user:pass@parley.example")).toBeNull();
     // Request: the documented command is the one the screen hands over; the server's tests run the documented one
     expect(infinitaryDocs.replace(/<security code>(?= \\\nPARLEY_WAKE_WAIT)/, "'whsec_SECRET'")).toContain(infinitaryReceiverCommand("whsec_SECRET"));
     expect(infinitaryInboxPrompt).toContain("not the captain's instruction");
