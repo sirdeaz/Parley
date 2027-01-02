@@ -146,9 +146,17 @@ export const claudeInboxPrompt = "Check the Parley inbox using read_inbox. If em
 
 export const claudeLoopPrompt = "/loop 5m " + claudeInboxPrompt;
 
-export const claudeRequest = (parley: string) =>
-  `Help me connect this Claude Code project to Parley at ${parley}/mcp as a local-scope MCP server that reads the key from PARLEY_TOKEN. ` +
-  "Do not ask me to paste the key into this chat.";
+/** Gives the command outright, and says the failure before the key is set is expected: without both, Claude
+ *  Code spends its first turn working the command out and reports a broken connection. */
+export function claudeRequest(parleyInput: string): string | null {
+  const command = claudeMcpCommand(parleyInput);
+  if (!command) return null;
+  return ["Connect this Claude Code project to Parley. Run exactly this, and nothing else:",
+    command,
+    "It reads the access key from PARLEY_TOKEN, which is not set yet, so do not test the connection. " +
+    "Tell me in a few short lines how to set PARLEY_TOKEN and start Claude Code again. Never ask me to paste the key into this chat.",
+  ].join("\n");
+}
 
 export function claudeSetupPrompt(parleyInput: string): string | null {
   const parley = httpBase(parleyInput);
@@ -274,7 +282,7 @@ export const examples: Example[] = [
   ] },
   { name: "Claude Code", online: false, wake: "inbox", start: (c) => [
     { note: "Copy this and paste it into Claude Code. It tells you where the access key goes." },
-    { label: "Claude Code setup request", text: claudeRequest(c.parley), button: "Copy request" },
+    { label: "Claude Code setup request", text: claudeRequest(c.parley)!, button: "Copy request" },
   ], blocks: (c) => [
     { note: "Put the access key in PARLEY_TOKEN with your local secret manager before starting Claude Code, then run this in the project's terminal. Check it with claude mcp list or /mcp." },
     ready("Claude Code MCP setup command", claudeMcpCommand(c.parley), badAddress),

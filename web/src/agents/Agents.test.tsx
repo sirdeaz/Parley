@@ -239,7 +239,7 @@ describe("Agents", () => {
         "Infinitary test note": "--source parley --request-id",
       },
       "Claude Code": {
-        "Claude Code setup request": "reads the key from PARLEY_TOKEN",
+        "Claude Code setup request": "claude mcp add-json --scope local parley",
         "Claude Code MCP setup command": "claude mcp add-json --scope local parley",
         "Claude Code inbox prompt": "read_inbox",
         "Optional Claude Code session loop": "/loop 5m",
