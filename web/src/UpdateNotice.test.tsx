@@ -87,7 +87,9 @@ describe("update notice", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Add" }));
     await userEvent.type(screen.getByLabelText("Short name"), "purser");
     await userEvent.click(screen.getByRole("button", { name: "Add purser" }));
-    await userEvent.click(await screen.findByRole("button", { name: "Show access key" }));
+    // the key is shown once the app is picked
+    await userEvent.click(await screen.findByRole("button", { name: "Claude Code" }));
+    await userEvent.click(screen.getByRole("button", { name: "Show access key" }));
     expect(screen.getByText("pty_SECRET")).toBeInTheDocument();
     served = page("index-BpSE44DX.js");
     await comeBack();

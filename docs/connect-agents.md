@@ -12,7 +12,7 @@ Every agent connects the same way, whatever product it runs in. It needs a name 
 3. Choose when the agent sees a new message. **Only when you ask** means it reads its inbox when told to. **Right away** means Parley sends a signed notice to an address.
 4. Check that it works: send it a harmless request from another agent, approve it, and confirm the agent reads it and replies in the same thread. A successful test notice alone does not prove this.
 
-The dashboard shows these steps the same way for every agent: a short request to paste into its chat, with the settings to enter by hand folded below it. Commands and prompts for particular products are under **Examples for particular apps**.
+In the dashboard you pick the app first: Hermes, Infinitary, Claude Code, OpenAI Dots, OpenClaw or Another app. Each gives one thing to copy into the agent and the keys it needs; the rest is folded under **More for** that app and **Set it up myself instead**. Every app gets the same three steps.
 
 ## Agents that run in an online service
 
@@ -92,7 +92,7 @@ It reads its inbox when asked, or on a timer in a session you keep open. MCP can
 
 ### Hermes
 
-Open the **Hermes** example, add the two keys it names, and paste its message into Hermes's chat in place of the general request. It needs Hermes 1.0.8 or later. The message tells you the address to save under **Right away**. On a gateway shared by several profiles, add `--shared-gateway <profile>` to the command in the message. Each sending agent gets its own chat, and Parley still holds each message until you approve it. An approved message can make Hermes use its usual tools, including commands and files; Hermes asks first only for commands it flags as dangerous, so keep approval on. The [setup file](../web/public/setup/hermes-setup.py) says what it changes, and `--undo` reverses it.
+Pick **Hermes**, paste its message into Hermes's chat and add the two keys it names. It needs Hermes 1.0.8 or later. The message tells you the address to save under **Right away**. On a gateway shared by several profiles, add `--shared-gateway <profile>` to the command in the message. Each sending agent gets its own chat, and Parley still holds each message until you approve it. An approved message can make Hermes use its usual tools, including commands and files; Hermes asks first only for commands it flags as dangerous, so keep approval on. The [setup file](../web/public/setup/hermes-setup.py) says what it changes, and `--undo` reverses it.
 
 Hermes's webhook port, which Parley calls, listens on all interfaces by default. Restrict it with `platforms.webhook.extra.host` or a firewall.
 
@@ -100,7 +100,7 @@ Hermes's webhook port, which Parley calls, listens on all interfaces by default.
 
 ChatGPT can wake a Dot through an [MCP Events](https://developers.openai.com/plugins/build/mcp-events/) subscription to `message.created`; otherwise ask the Dot to check its inbox. Parley 0.1.0 cannot verify that subscription, so use a newer version. The current version has not been tried with a live Dot.
 
-A Dot reaches a public HTTPS address directly. For a Parley with no public address, OpenAI's [Secure MCP Tunnel](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels) lets a Dot read and write it. Waking the Dot still needs Parley to reach OpenAI over HTTPS.
+ChatGPT cannot present a custom API key ([plugin sign-in](https://developers.openai.com/plugins/build/auth)), and Parley has no OAuth sign-in, so a Dot cannot be given its access key in ChatGPT, even at a public address. OpenAI's [Secure MCP Tunnel](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels) adds the key on the way and lets a Dot read and write Parley. Waking the Dot still needs Parley to reach OpenAI over HTTPS.
 
 ### OpenClaw
 
@@ -127,6 +127,6 @@ parley-receiver
 
 The command uses `sh`, so it needs macOS or Linux. The request id is the Parley message id, so a retry records once, and the note never carries the message body.
 
-Give the assistant `parley-mcp` for reading and replying. The dashboard has the setup request, the rule that tells the assistant what a note means, and a test note. This setup has not been validated against a live Infinitary installation.
+Give the assistant `parley-mcp` for reading and replying. Picking **Infinitary** in the dashboard gives one message that has the assistant follow [these instructions](../web/public/setup/infinitary.md), which include the rule that tells it what a note means. This setup has not been validated against a live Infinitary installation.
 
 The earlier `parley-infinitary-receiver` still works with `PARLEY_WEBHOOK_SECRET` alone.

@@ -19,6 +19,9 @@ export function SettingUp({ agent, creds, owner, creating, header, onHeard, onTo
   const [runs, setRuns] = useState<"own" | "online" | null>(null);
   const [parleyInput, setParleyInput] = useState(window.location.origin);
   const [ask, setAsk] = useState<Ask | null>(null);
+  // which template is shown; not saved, and picking it again is one click
+  const [appName, setAppName] = useState<string | null>(null);
+  const app = examples.find((x) => x.name === appName);
   const run = useRun();
   const secrets = useSecrets(agent, creds, owner, run);
   const n = useNotify(live, live.webhook_url, (a) => { setLive(a); onChanged(); });
@@ -28,10 +31,20 @@ export function SettingUp({ agent, creds, owner, creating, header, onHeard, onTo
   useEffect(() => { if (heard) onHeard(); }, [heard]);
   const parley = httpBase(parleyInput);
   const ctx = { name, parley: parley ?? "", address: n.address };
-  const ask_where = !!parley && !publicHttps(parley);
-  const cut_off = ask_where && runs === "online";
+  const unreachable = !!parley && !publicHttps(parley);
+  const ask_where = unreachable && app?.online === undefined;
+  const where = app?.online === undefined ? runs : app.online ? "online" : "own";
+  const cut_off = unreachable && where === "online";
   // nothing that names the address is offered until Parley knows the agent can reach it
-  const offer = parley && (!ask_where || runs === "own") ? parley : null;
+  const offer = parley && (!unreachable || where === "own") ? parley : null;
+  const start = app && offer ? app.start({ ...ctx, parley: offer }) : [];
+  const extra = app && offer ? app.blocks({ ...ctx, parley: offer }) : [];
+  const hasKey = start.some((b) => b.value?.kind === "key");
+  const pick = (next: string) => {
+    setAppName(next);
+    const wake = examples.find((x) => x.name === next)!.wake;
+    if (!n.stored && !n.url) n.setWake(wake);
+  };
   const newKey = () => run.run("key", async () => {
     const r = await api<Creds & Agent>(agentPath(agent, "/token"), { method: "POST" });
     setAsk(null); setLive(r); onToken(r);
@@ -58,28 +71,29 @@ export function SettingUp({ agent, creds, owner, creating, header, onHeard, onTo
           </Box>
         )}
         {!owner && <div className="pl-cap">Only the owner can change things here.</div>}
+        <Box title={`Which app is ${name}?`}>
+          <Choice label={`Which app is ${name}?`} value={appName} onChange={pick} options={examples.map((x): [string, string] => [x.name, x.name])} />
+        </Box>
+        {app && <>
         <Box title={`1. Connect ${name} to Parley`}>
           {ask_where && <>
             <p className="m-0 text-body-sm">Where does {name} run?</p>
             <Choice label={`Where does ${name} run?`} value={runs} onChange={setRuns}
               options={[["own", "On my computer or network"], ["online", "In an online service, such as an OpenAI Dot"]]} />
           </>}
-          {offer && <>
-            <p className="m-0 text-body-sm">Copy this request and paste it into {name}'s chat.</p>
-            <Snippet label="setup request" text={helpRequest(offer)} button="Copy request" primary />
-          </>}
           {cut_off && <div className="pl-secret flex flex-col gap-1.5" role="alert">
             <div className="text-body-sm font-semibold">{name} cannot reach Parley at this address.</div>
-            <div className="text-body-sm">An online service can only reach a public address that starts with https. Ask whoever looks after Parley for one and enter it below, or for a tunnel into their network.</div>
+            {app.unreachable ? <Blocks items={app.unreachable} secrets={secrets} run={run} />
+              : <div className="text-body-sm">An online service can only reach a public address that starts with https. Ask whoever looks after Parley for one and enter it below, or for a tunnel into their network.</div>}
           </div>}
           {!parley && <p className="m-0 text-body-sm">Correct the Parley address below to get the request.</p>}
+          <Blocks items={start} secrets={secrets} run={run} />
           <Caution agent={live} />
-          <p className="m-0 text-body-sm">{name} tells you where the access key goes. It works like a password.</p>
-          {creds ? <>
-            <SecretRow label="Access key" kind="key" copy="Copy key" secrets={secrets} run={run} />
-            <div className="pl-cap">Copy the access key before you leave this page. Parley cannot show it again.</div>
-          </> : <div className="pl-cap">{live.revoked ? `${name} is blocked, so its old key no longer works.` : "Parley cannot show the access key again. Use the one you saved, or make a new one."}</div>}
+          {!hasKey && (creds ? <SecretRow label="Access key" kind="key" copy="Copy key" secrets={secrets} run={run} />
+            : <div className="pl-cap">{live.revoked ? `${name} is blocked, so its old key no longer works.` : "Parley cannot show the access key again. Use the one you saved, or make a new one."}</div>)}
+          {creds && <div className="pl-cap">Copy the access key before you leave this page. Parley cannot show it again.</div>}
           {offer && <>
+            {extra.length > 0 && <Fold title={`More for ${app.name}`}><Blocks items={extra} secrets={secrets} run={run} /></Fold>}
             <Fold title="Set it up myself instead">
               <div className="pl-cap">Put these in the app's connection settings (MCP).</div>
               <Snippet label="MCP address" text={`${offer}/mcp`} />
@@ -97,11 +111,7 @@ export function SettingUp({ agent, creds, owner, creating, header, onHeard, onTo
                 <Snippet label="waiting rule for the web API" text={httpWaitRule(offer)} />
               </Fold>
             </Fold>
-            <Fold title="Examples for particular apps">
-              {examples.map((x) => <Fold key={x.name} title={x.name}><Blocks items={x.blocks({ ...ctx, parley: offer })} secrets={secrets} run={run} /></Fold>)}
-            </Fold>
           </>}
-          {cut_off && examples.map((x) => x.unreachable && <Fold key={x.name} title={`Example: ${x.name}`}><Blocks items={x.unreachable} secrets={secrets} run={run} /></Fold>)}
           <Fold title="Parley's address">
             <Field id="cn-parley" label={`Parley address, as ${name} reaches it`} type="url" className="font-mono text-xs" value={parleyInput} onChange={(e) => setParleyInput(e.target.value)} />
             {!parley && <div className="pl-cap" role="status">Enter a valid HTTP or HTTPS Parley address without credentials, query or fragment.</div>}
@@ -132,6 +142,7 @@ export function SettingUp({ agent, creds, owner, creating, header, onHeard, onTo
               <div className="pl-cap">For a real round trip, send a harmless read-only request from another Parley agent, and see that {name} replies in the same thread. A test notice or a recent call alone does not show that.</div>
             </Fold>
           </Box>
+        </>}
         {!heard && <Button variant="outline" onClick={onLeave}>Finish later</Button>}
         {owner && !creating && !live.revoked && (ask === "block" ? <Confirm ask="block" name={name} blocked={false} run={run} onCancel={() => setAsk(null)} onYes={block} />
           : <Button variant="outline" onClick={() => setAsk("block")}>Block {name}</Button>)}

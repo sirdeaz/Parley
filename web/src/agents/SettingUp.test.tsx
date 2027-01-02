@@ -14,8 +14,12 @@ const nothing = () => {};
 const creds = { token: "pty_SECRET", webhook_secret: "whsec_SIGN" };
 const show = (agent: Partial<Agent> = {}) => render(<SettingUp agent={{ ...bosun, ...agent }} creds={creds} owner creating header={() => null}
   onHeard={nothing} onToken={nothing} onChanged={nothing} onDone={nothing} onLeave={nothing} onDeleted={nothing} />);
+const pick = (app = "Another app") => userEvent.click(screen.getByRole("button", { name: app }));
 // the test page is served from a private address, as a home server is
-const onMyNetwork = () => userEvent.click(screen.getByRole("button", { name: "On my computer or network" }));
+const onMyNetwork = async () => {
+  await pick();
+  await userEvent.click(screen.getByRole("button", { name: "On my computer or network" }));
+};
 const parleyAddress = async (address: string) => {
   const field = screen.getByLabelText("Parley address, as bosun reaches it");
   await userEvent.clear(field);
@@ -37,17 +41,18 @@ describe("the waiting rule in setup", () => {
   });
 });
 
-// Request (PARL-52): one setup path whose choices are the same for every agent, with products as named examples.
-describe("examples for particular apps", () => {
-  it("offers the same request to every agent and keeps each product's texts folded under its name", async () => {
+// Request (PARL-52): a first-time user picks the app and gets one thing to copy.
+describe("an app's template", () => {
+  it("shows that app's one message, without asking where an app that runs on your computer is", async () => {
     show();
-    await parleyAddress("https://parley.example");
-    expect(screen.getByLabelText("setup request")).toHaveTextContent("Help me connect you to Parley at https://parley.example/mcp.");
-    expect(screen.getByLabelText("Hermes setup message")).not.toBeVisible();
-    await userEvent.click(screen.getByText("Examples for particular apps"));
-    await userEvent.click(screen.getByText("Hermes"));
+    await pick("Hermes");
+    expect(screen.queryByRole("group", { name: "Where does bosun run?" })).not.toBeInTheDocument();
     expect(screen.getByLabelText("Hermes setup message")).toBeVisible();
-    expect(screen.getByLabelText("Hermes setup message")).toHaveTextContent("python3 hermes-setup.py https://parley.example");
+    expect(screen.getByLabelText("Hermes setup message")).toHaveTextContent(`python3 hermes-setup.py ${window.location.origin}`);
+    expect(screen.queryByLabelText("setup request")).not.toBeInTheDocument();
+    await pick("Infinitary");
+    expect(screen.getByLabelText("Infinitary setup message")).toBeVisible();
+    expect(screen.queryByLabelText("Hermes setup message")).not.toBeInTheDocument();
     expect(document.body).not.toHaveTextContent(/pty_SECRET|whsec_SIGN/);
   });
 
@@ -55,9 +60,7 @@ describe("examples for particular apps", () => {
   it("hands over Hermes's two keys under their names", async () => {
     const user = userEvent.setup();
     show();
-    await onMyNetwork();
-    await user.click(screen.getByText("Examples for particular apps"));
-    await user.click(screen.getByText("Hermes"));
+    await user.click(screen.getByRole("button", { name: "Hermes" }));
     await user.click(screen.getByRole("button", { name: "Copy name PARLEY_TOKEN" }));
     expect(await navigator.clipboard.readText()).toBe("PARLEY_TOKEN");
     await user.click(screen.getByRole("button", { name: "Copy name PARLEY_WEBHOOK_SECRET" }));
@@ -65,6 +68,17 @@ describe("examples for particular apps", () => {
     const code = screen.getByLabelText("Security code for Hermes").closest("div")!.parentElement!;
     await user.click(within(code).getByRole("button", { name: "Copy code" }));
     expect(await navigator.clipboard.readText()).toBe("whsec_SIGN");
+    expect(screen.queryByLabelText("Access key")).not.toBeInTheDocument();
+  });
+
+  // ChatGPT cannot present a custom key, so no step may ask for it there (OpenAI's plugin sign-in documentation).
+  it("says a Dot cannot be set up in a minute, even at a public address", async () => {
+    show();
+    await pick("OpenAI Dots");
+    await parleyAddress("https://parley.example");
+    expect(screen.getByText(/ChatGPT cannot take Parley's access key/)).toBeVisible();
+    expect(screen.queryByLabelText("setup request")).not.toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent("as the bearer credential");
   });
 });
 
@@ -77,12 +91,13 @@ describe("an address an online agent cannot reach", () => {
   it("names the saved key where Parley can no longer show it", () => {
     render(<SettingUp agent={bosun} creds={null} owner creating={false} header={() => null}
       onHeard={nothing} onToken={nothing} onChanged={nothing} onDone={nothing} onLeave={nothing} onDeleted={nothing} />);
-    fireEvent.click(screen.getByRole("button", { name: "On my computer or network" }));
+    fireEvent.click(screen.getByRole("button", { name: "Hermes" }));
     expect(screen.getByLabelText("Access key for Hermes")).toHaveTextContent("use the one you saved");
   });
 
-  it("offers nothing naming the address until it is known where the agent runs", () => {
+  it("offers nothing naming the address until it is known where the agent runs", async () => {
     show();
+    await pick();
     expect(screen.getByRole("group", { name: "Where does bosun run?" })).toBeVisible();
     expect(screen.queryByLabelText("setup request")).not.toBeInTheDocument();
     expect(document.body).not.toHaveTextContent(window.location.host);
@@ -90,21 +105,26 @@ describe("an address an online agent cannot reach", () => {
 
   it("says an online agent cannot reach it and what to do next", async () => {
     show();
+    await pick();
     await online();
     expect(screen.getByRole("alert")).toHaveTextContent("bosun cannot reach Parley at this address.");
     expect(screen.getByRole("alert")).toHaveTextContent("a public address that starts with https");
     expect(screen.queryByLabelText("setup request")).not.toBeInTheDocument();
     expect(document.body).not.toHaveTextContent(window.location.host);
-    await userEvent.click(screen.getByText("Example: OpenAI Dots"));
-    // PARL-51: the tunnel reads and writes with no public address
-    expect(screen.getByText(/lets a Dot read and write a Parley that has no public address/)).toBeVisible();
+    // a Dot's template never asks: it runs online, and PARL-51 found the tunnel reaches a private Parley
+    await pick("OpenAI Dots");
+    expect(screen.getByRole("alert")).toHaveTextContent("cannot reach Parley at this address");
+    expect(screen.getByText(/Secure MCP Tunnel/)).toBeVisible();
+    expect(document.body).not.toHaveTextContent(window.location.host);
+    await pick();
     await parleyAddress("https://parley.example");
     expect(screen.queryByRole("group", { name: "Where does bosun run?" })).not.toBeInTheDocument();
     expect(screen.getByLabelText("setup request")).toHaveTextContent("https://parley.example/mcp");
   });
 
-  it("gives the new key even before it is known where the agent runs", () => {
+  it("gives the new key even before it is known where the agent runs", async () => {
     show();
+    await pick();
     expect(screen.getByRole("button", { name: "Show access key" })).toBeVisible();
   });
 
