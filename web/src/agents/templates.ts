@@ -309,7 +309,7 @@ export const templates: Template[] = [
     check: () => [
       { note: "First check on that computer that this test note wakes the first mate without doing work. Repeat it with the same request ID to check that it is counted once." },
       { label: "Infinitary test note", text: infinitaryNoteCommand },
-      { note: "The receiver has not been live-validated against Infinitary. Check your installed command's flags and report any mismatch." },
+      { note: "Signed test notices reached a live Infinitary installation. Check your installed command's flags and report any mismatch." },
       roundTrip("Infinitary first mate"),
     ] },
   { id: "claude", label: "Claude Code", wake: "inbox", listener: "agent",
