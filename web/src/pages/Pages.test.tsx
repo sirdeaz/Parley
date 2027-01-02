@@ -63,18 +63,23 @@ describe("Settings", () => {
 describe("Account", () => {
   it("checks the new password locally, then reports other devices signed out", async () => {
     const calls = mock({ "POST /api/ui/auth/password": { ok: true, signed_out_elsewhere: 2 } });
+    const user = userEvent.setup();
     render(<AccountScreen me={owner} />);
-    await userEvent.type(screen.getByLabelText("Current password"), "old password here");
-    await userEvent.type(screen.getByLabelText("New password"), "short");
-    await userEvent.type(screen.getByLabelText("Repeat new password"), "short");
-    await userEvent.click(screen.getByRole("button", { name: "Change password" }));
+    // Pasted, not typed: a key at a time re-renders the screen for every character and times out on a busy machine.
+    const fill = async (label: string, value: string) => {
+      const field = screen.getByLabelText(label);
+      await user.clear(field);
+      await user.paste(value);
+    };
+    await fill("Current password", "old password here");
+    await fill("New password", "short");
+    await fill("Repeat new password", "short");
+    await user.click(screen.getByRole("button", { name: "Change password" }));
     expect(await screen.findByText("Use at least 12 characters.")).toBeInTheDocument();
     expect(calls).toHaveLength(0);
-    await userEvent.clear(screen.getByLabelText("New password"));
-    await userEvent.clear(screen.getByLabelText("Repeat new password"));
-    await userEvent.type(screen.getByLabelText("New password"), "a much longer password");
-    await userEvent.type(screen.getByLabelText("Repeat new password"), "a much longer password");
-    await userEvent.click(screen.getByRole("button", { name: "Change password" }));
+    await fill("New password", "a much longer password");
+    await fill("Repeat new password", "a much longer password");
+    await user.click(screen.getByRole("button", { name: "Change password" }));
     expect(await screen.findByText(/2 other devices signed out/)).toBeInTheDocument();
     expect(calls[0].body).toEqual({ current: "old password here", new: "a much longer password" });
   });
